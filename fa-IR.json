@@ -1,7 +1,8 @@
 {
   "name": "فارسی",
-  "description": "فارسی‌سازی و آماده‌سازی این نسخه توسط D00K.CO انجام شده است.",
-  "version": "1.1.0",
+  "description": "فارسی‌سازی و آماده‌سازی این نسخه توسط D00K.CO انجام شده است.Persian (fa-IR) translation by D00KCO. Note: Requires the BepInEx RTL rendering plugin for proper right-to-left text display: https://github.com/D00KCO/Casualties-Unknown-Persian-RTL"
+",
+  "version": "1.0.0",
   "main": {
     "bandage": "بانداژ",
     "bandagedsc": "رول بانداژ برای کند کردن خونریزی، تثبیت شکستگی ها و کمک به التیام پوست. هیچ اثری بر سلامت عضلات ندارد.",
