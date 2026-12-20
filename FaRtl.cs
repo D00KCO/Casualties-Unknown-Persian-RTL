@@ -1,3 +1,5 @@
+
+```csharp
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -13,7 +15,7 @@ using UnityEngine.UI;
 
 namespace CasualtiesFaRtl
 {
-    [BepInPlugin("com.sabanet.casualties.fa.rtl", "Casualties Unknown FA RTL", "1.19.0")]
+    [BepInPlugin("com.sabanet.casualties.fa.rtl", "Casualties Unknown FA RTL", "1.22.0")]
     public class FaRtlPlugin : BaseUnityPlugin
     {
         private static Harmony _harmony;
@@ -24,7 +26,7 @@ namespace CasualtiesFaRtl
             _harmony = new Harmony("com.sabanet.casualties.fa.rtl");
             _harmony.PatchAll(typeof(Patches));
             PatchOptionalTmpMethods();
-            Logger.LogInfo("Persian RTL render patch initialized (v1.19.0).");
+            Logger.LogInfo("Persian RTL render patch initialized (v1.22.0, optimized, tradefix3, worldwrap).");
         }
 
         private static void PatchOptionalTmpMethods()
@@ -92,8 +94,6 @@ namespace CasualtiesFaRtl
 
     internal static class Patches
     {
-        private static bool _genHookLogged = false;
-
         internal static bool InHandleTooltip = false;
         internal static int HandleTooltipFrame = -1;
 
@@ -105,23 +105,45 @@ namespace CasualtiesFaRtl
         private static float _lastShiftedBgMaxX = float.NaN;
         private static bool _origDescWrapCaptured = false;
         private static bool _origDescWrapValue = true;
-        private static TMP_Text _escPromptRef;
-        private static bool _escLoggedAll = false;
-        private static bool _escDiagDone = false;
-        private static bool _escDiagOnce = false;
-        private static bool _escDeepDiag = false;
-        private static bool _escEnumLogged = false;
-        private static bool _escCharSpacingLogged = false;
-        private static bool _escMesh3Logged = false;
-        private static int _escScanLogCount = 0;
-        private static readonly HashSet<TMP_Text> _escCenteredSet = new HashSet<TMP_Text>();
-        internal static int _escMeshShiftLogCount = 0;
 
-        private static System.Reflection.FieldInfo _gdNameField =
+        // Tooltip steady-state cache to avoid per-frame layout/mesh rebuilds
+        private static TMP_Text _lastTooltipDescRef;
+        private static string _lastTooltipDescText;
+        private static float _lastTooltipDescW = float.NaN;
+        private static bool _lastTooltipHasBg = false;
+        private static float _lastTooltipBgMinX = float.NaN;
+        private static float _lastTooltipBgMaxX = float.NaN;
+        private static float _lastTooltipBgMinY = float.NaN;
+        private static float _lastTooltipBgMaxY = float.NaN;
+
+        // Verified PlayerCamera trade UI fields
+        private static readonly FieldInfo _pcTradeMenuField = AccessTools.Field(typeof(PlayerCamera), "tradeMenu");
+        private static readonly FieldInfo _pcHaggleBtnField = AccessTools.Field(typeof(PlayerCamera), "tradeHaggleButton");
+        private static readonly FieldInfo _pcHaggleImgField = AccessTools.Field(typeof(PlayerCamera), "traderHagglebutton");
+        private static readonly FieldInfo _pcThreatenBtnField = AccessTools.Field(typeof(PlayerCamera), "tradeThreatenButton");
+        private static readonly FieldInfo _pcSleepBtnField = AccessTools.Field(typeof(PlayerCamera), "tradeSleepButton");
+        private static readonly FieldInfo _pcHugBtnField = AccessTools.Field(typeof(PlayerCamera), "tradeHugButton");
+        private static readonly FieldInfo _pcRepBarField = AccessTools.Field(typeof(PlayerCamera), "traderRepBar");
+        private static readonly FieldInfo _pcRepTextField = AccessTools.Field(typeof(PlayerCamera), "traderRepText");
+        private static readonly FieldInfo _pcValTextField = AccessTools.Field(typeof(PlayerCamera), "traderValueText");
+        private static readonly FieldInfo _pcNameTextField = AccessTools.Field(typeof(PlayerCamera), "traderNameText");
+        private static readonly FieldInfo _pcPlayerInvField = AccessTools.Field(typeof(PlayerCamera), "playerInventory");
+        private static readonly FieldInfo _pcTraderInvField = AccessTools.Field(typeof(PlayerCamera), "traderInventory");
+        private static readonly FieldInfo _pcGiveObjField = AccessTools.Field(typeof(PlayerCamera), "tradeGiveObject");
+        private static readonly Vector3[] _tradeCornersA = new Vector3[4];
+        private static readonly Vector3[] _tradeCornersB = new Vector3[4];
+        private static readonly Vector3[] _tradeCornersC = new Vector3[4];
+        private static readonly List<Transform> _repGroup = new List<Transform>(16);
+        private static readonly List<Transform> _pinnedBtns = new List<Transform>(4);
+        private static readonly List<Vector3> _pinnedPos = new List<Vector3>(4);
+        private static readonly List<Vector3> _pinnedScale = new List<Vector3>(4);
+        private static int _tradeFixLogCount = 0;
+
+        private static FieldInfo _gdNameField =
             AccessTools.Field(typeof(GlobalDark), "tooltipNameObj");
-        private static System.Reflection.FieldInfo _gdDescField =
+        private static FieldInfo _gdDescField =
             AccessTools.Field(typeof(GlobalDark), "tooltipDescObj");
-        private static readonly System.Reflection.FieldInfo _gdDescriptionBackgroundField =
+        private static readonly FieldInfo _gdDescriptionBackgroundField =
             AccessTools.Field(typeof(GlobalDark), "hoverDescriptionBackground");
 
         internal static readonly HashSet<TMP_Text> MouseTooltipNames = new HashSet<TMP_Text>();
@@ -142,360 +164,18 @@ namespace CasualtiesFaRtl
             return MouseTooltipNames.Contains(t);
         }
 
-        internal static bool IsEscLorePrompt(TMP_Text t)
+        private static void ResetTooltipCache()
         {
-            if (t == null) return false;
-            string s = t.text;
-            if (string.IsNullOrEmpty(s)) return false;
-            if (s.Length > 200) return false;
-            if (s.IndexOf("ESC", StringComparison.OrdinalIgnoreCase) < 0) return false;
-            return FaRtl.ContainsRtl(s);
-        }
-
-        internal static bool IsShortEscRtl(TMP_Text t)
-        {
-            if (t == null) return false;
-            string s = t.text;
-            if (string.IsNullOrEmpty(s)) return false;
-            if (s.Length > 40) return false;
-            if (s.IndexOf("ESC", StringComparison.OrdinalIgnoreCase) < 0) return false;
-            if (!FaRtl.ContainsRtl(s)) return false;
-            return true;
-        }
-
-        internal static void FixEscPromptLayout(TMP_Text t)
-        {
-            try
-            {
-                if (!IsEscLorePrompt(t)) return;
-
-                _escPromptRef = t;
-                if (!_escCharSpacingLogged)
-                {
-                    _escCharSpacingLogged = true;
-                    string rawSpacingText = t.text ?? "";
-                    StringBuilder hx = new StringBuilder();
-                    for (int i = 0; i < Math.Min(rawSpacingText.Length, 60); i++)
-                        hx.Append(((int)rawSpacingText[i]).ToString("X4")).Append(' ');
-                    FaRtlPlugin.Log.LogInfo("[ESCHEX2] len=" + rawSpacingText.Length
-                        + " charSpacing=" + t.characterSpacing.ToString("F1")
-                        + " wordSpacing=" + t.wordSpacing.ToString("F1")
-                        + " hex=" + hx);
-                }
-
-                if (Math.Abs(t.characterSpacing) > 0.01f)
-                    t.characterSpacing = 0f;
-
-                if (!_escEnumLogged)
-                {
-                    _escEnumLogged = true;
-                    Type ljt = FaRtl._fLineJustif != null ? FaRtl._fLineJustif.FieldType : null;
-                    Type hat = FaRtl._fHorizAlign != null ? FaRtl._fHorizAlign.FieldType : null;
-                    int ljCenter = FaRtl.CenterValueFor(FaRtl._fLineJustif);
-                    int haCenter = FaRtl.CenterValueFor(FaRtl._fHorizAlign);
-                    FaRtlPlugin.Log.LogInfo("[ESCENUM]"
-                        + " ljType=" + (ljt != null ? ljt.Name : "null")
-                        + " ljCenterVal=" + ljCenter
-                        + " haType=" + (hat != null ? hat.Name : "null")
-                        + " haCenterVal=" + haCenter);
-                }
-                if (!_escDiagOnce)
-                {
-                    _escDiagOnce = true;
-                    string rawText = t.text ?? "";
-                    string hex = "";
-                    int limit = Math.Min(6, rawText.Length);
-                    for (int i = 0; i < limit; i++) hex += ((int)rawText[i]).ToString("X4") + " ";
-                    string tail = "";
-                    int start = Math.Max(0, rawText.Length - 6);
-                    for (int i = start; i < rawText.Length; i++) tail += ((int)rawText[i]).ToString("X4") + " ";
-                    FaRtlPlugin.Log.LogInfo("[ESCHEX] head=" + hex + " | tail=" + tail
-                        + " | lineJust=" + (FaRtl._fLineJustif != null ? Convert.ToInt32(FaRtl._fLineJustif.GetValue(t)).ToString() : "null")
-                        + " | horizAlign=" + (FaRtl._fHorizAlign != null ? Convert.ToInt32(FaRtl._fHorizAlign.GetValue(t)).ToString() : "null"));
-                    FaRtlPlugin.Log.LogInfo("[ESCDIAG2] isRTL=" + t.isRightToLeftText
-                        + " charSpacing=" + t.characterSpacing.ToString("F1")
-                        + " wordSpacing=" + t.wordSpacing.ToString("F1")
-                        + " lineSpacing=" + t.lineSpacing.ToString("F1")
-                        + " horizOverflow=n/a"
-                        + " vertOverflow=n/a"
-                        + " overflowMode=" + t.overflowMode
-                        + " hasPosTag=" + (rawText.IndexOf("<pos", StringComparison.OrdinalIgnoreCase) >= 0)
-                        + " hasIndentTag=" + (rawText.IndexOf("<indent", StringComparison.OrdinalIgnoreCase) >= 0)
-                        + " hasAlignTag=" + (rawText.IndexOf("<align", StringComparison.OrdinalIgnoreCase) >= 0)
-                        + " rawLen=" + rawText.Length);
-                }
-
-                var le = t.GetComponent<LayoutElement>();
-                if (le == null) le = t.gameObject.AddComponent<LayoutElement>();
-                le.ignoreLayout = true;
-
-                int raw = (int)t.alignment;
-                int vert = raw & 0xFF00;
-                if (vert == 0) vert = 0x0100;
-                TextAlignmentOptions target = (TextAlignmentOptions)(vert | 2);
-                if (t.alignment != target) t.alignment = target;
-
-                CenterEscPromptWorld(t);
-            }
-            catch { }
-        }
-
-        internal static void CenterEscPromptWorld(TMP_Text t)
-        {
-            try
-            {
-                if (t == null) return;
-                if (!IsShortEscRtl(t)) return;
-                RectTransform rt = t.rectTransform;
-                if (rt == null || !rt.gameObject.activeInHierarchy) return;
-                if (Math.Abs(t.characterSpacing) > 0.01f)
-                    t.characterSpacing = 0f;
-
-                Canvas canvas = t.canvas;
-                if (canvas == null) return;
-
-                if (!_escDeepDiag)
-                {
-                    _escDeepDiag = true;
-
-                    FaRtlPlugin.Log.LogInfo("[ESCDEEP] type=" + t.GetType().FullName
-                        + " isUGUI=" + (t is TextMeshProUGUI)
-                        + " isWorld=" + (t is TextMeshPro));
-
-                    Camera diagCam = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-                    Vector3[] tc = new Vector3[4];
-                    rt.GetWorldCorners(tc);
-                    float wcx = (tc[0].x + tc[2].x) * 0.5f;
-                    Vector3 wp = new Vector3(wcx, (tc[0].y + tc[1].y) * 0.5f, 0f);
-                    Vector2 scr = RectTransformUtility.WorldToScreenPoint(diagCam, wp);
-                    FaRtlPlugin.Log.LogInfo("[ESCDEEP] worldCX=" + wcx.ToString("F0")
-                        + " -> screenX=" + scr.x.ToString("F0")
-                        + " lossyScale=" + rt.lossyScale.x.ToString("F3")
-                        + " renderMode=" + canvas.renderMode);
-
-                    try
-                    {
-                        TMP_Text[] all = Resources.FindObjectsOfTypeAll<TMP_Text>();
-                        for (int i = 0; i < all.Length; i++)
-                        {
-                            TMP_Text o = all[i];
-                            if (o == null || !o.gameObject.activeInHierarchy) continue;
-                            string otxt = o.text ?? "";
-                            if (otxt.Length == 0 || otxt.Length > 200) continue;
-                            bool interesting = otxt.IndexOf("ESC", StringComparison.OrdinalIgnoreCase) >= 0
-                                            || FaRtl.ContainsRtl(otxt)
-                                            || otxt.IndexOf("<sprite", StringComparison.OrdinalIgnoreCase) >= 0;
-                            if (!interesting) continue;
-
-                            Vector3[] oc = new Vector3[4];
-                            o.rectTransform.GetWorldCorners(oc);
-                            float owc = (oc[0].x + oc[2].x) * 0.5f;
-                            Camera c2 = o.canvas != null
-                                ? (o.canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : o.canvas.worldCamera)
-                                : null;
-                            Vector2 osr = RectTransformUtility.WorldToScreenPoint(
-                                c2, new Vector3(owc, (oc[0].y + oc[1].y) * 0.5f, 0f));
-
-                            FaRtlPlugin.Log.LogInfo("[ESCDEEP] TMP '" + o.name
-                                + "' instID=" + o.GetInstanceID()
-                                + " w=" + o.rectTransform.rect.width.ToString("F0")
-                                + " worldCX=" + owc.ToString("F0")
-                                + " screenX=" + osr.x.ToString("F0")
-                                + " align=" + o.alignment
-                                + " parent='" + (o.transform.parent != null ? o.transform.parent.name : "null") + "'"
-                                + " len=" + otxt.Length
-                                + " hasSprite=" + (otxt.IndexOf("<sprite", StringComparison.OrdinalIgnoreCase) >= 0)
-                                + " text='" + otxt.Substring(0, Math.Min(40, otxt.Length)).Replace("\n", "\\n") + "'");
-                        }
-                    }
-                    catch { }
-
-                    try
-                    {
-                        Text[] leg = Resources.FindObjectsOfTypeAll<Text>();
-                        for (int i = 0; i < leg.Length; i++)
-                        {
-                            Text o = leg[i];
-                            if (o == null || !o.gameObject.activeInHierarchy) continue;
-                            string otxt = o.text ?? "";
-                            if (otxt.Length == 0 || otxt.Length > 200) continue;
-                            if (otxt.IndexOf("ESC", StringComparison.OrdinalIgnoreCase) < 0 && !FaRtl.ContainsRtl(otxt)) continue;
-                            FaRtlPlugin.Log.LogInfo("[ESCDEEP] LEGACY '" + o.name + "' text='" + otxt.Substring(0, Math.Min(40, otxt.Length)).Replace("\n", "\\n") + "'");
-                        }
-                    }
-                    catch { }
-                }
-
-                Canvas rootCanvas = canvas.rootCanvas ?? canvas;
-                RectTransform rootRt = rootCanvas.transform as RectTransform;
-                if (rootRt == null) return;
-
-                if (!_escDiagDone)
-                {
-                    _escDiagDone = true;
-                    Vector3[] rc = new Vector3[4];
-                    rootRt.GetWorldCorners(rc);
-                    Vector3[] sc = new Vector3[4];
-                    rt.GetWorldCorners(sc);
-
-                    FaRtlPlugin.Log.LogInfo("[ESCDIAG] Screen=" + Screen.width + "x" + Screen.height
-                        + " canvasScale=" + canvas.scaleFactor
-                        + " canvasRect=" + rootRt.rect.width.ToString("F0") + "x" + rootRt.rect.height.ToString("F0")
-                        + " canvasWorldX=" + ((rc[0].x + rc[2].x) * 0.5f).ToString("F0")
-                        + " canvasWorldMin=" + rc[0].x.ToString("F0")
-                        + " canvasWorldMax=" + rc[2].x.ToString("F0")
-                        + " renderMode=" + canvas.renderMode
-                        + " selfWorldCenterX=" + ((sc[0].x + sc[2].x) * 0.5f).ToString("F0")
-                        + " selfWorldMin=" + sc[0].x.ToString("F0")
-                        + " selfWorldMax=" + sc[2].x.ToString("F0")
-                        + " maxVisibleCharacters=" + t.maxVisibleCharacters
-                        + " textLen=" + (t.text != null ? t.text.Length : -1));
-
-                    Transform p = rt.parent;
-                    int depth = 0;
-                    while (p != null && depth < 10)
-                    {
-                        RectTransform prt = p as RectTransform;
-                        if (prt != null)
-                        {
-                            Vector3[] pc = new Vector3[4];
-                            prt.GetWorldCorners(pc);
-                            FaRtlPlugin.Log.LogInfo("[ESCDIAG] anc#" + depth + " '" + p.name
-                                + "' w=" + prt.rect.width.ToString("F0")
-                                + " worldMin=" + pc[0].x.ToString("F0")
-                                + " worldMax=" + pc[2].x.ToString("F0")
-                                + " worldCenterX=" + ((pc[0].x + pc[2].x) * 0.5f).ToString("F0"));
-                        }
-                        if (p == rootCanvas.transform) break;
-                        p = p.parent;
-                        depth++;
-                    }
-
-                    try
-                    {
-                        Text[] legacy = Resources.FindObjectsOfTypeAll<Text>();
-                        for (int i = 0; i < legacy.Length; i++)
-                        {
-                            Text o = legacy[i];
-                            if (o == null || o.text == null) continue;
-                            if (o.text.IndexOf("ESC", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                            if (!o.gameObject.activeInHierarchy) continue;
-                            Vector3[] oc = new Vector3[4];
-                            o.rectTransform.GetWorldCorners(oc);
-                            FaRtlPlugin.Log.LogInfo("[ESCDIAG] LEGACY_TEXT '" + o.name
-                                + "' w=" + o.rectTransform.rect.width.ToString("F0")
-                                + " worldCenterX=" + ((oc[0].x + oc[2].x) * 0.5f).ToString("F0")
-                                + " align=" + o.alignment
-                                + " text='" + o.text.Substring(0, Math.Min(60, o.text.Length)).Replace("\n", "\\n") + "'");
-                        }
-                    }
-                    catch { }
-                }
-
-                Vector2 screenCenter = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
-                Vector2 localPoint;
-                Camera cam = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(rootRt, screenCenter, cam, out localPoint))
-                {
-                    Vector3 worldPoint = rootRt.TransformPoint(localPoint);
-                    Vector3[] sc = new Vector3[4];
-                    rt.GetWorldCorners(sc);
-                    float curCenterX = (sc[0].x + sc[2].x) * 0.5f;
-                    float dx = worldPoint.x - curCenterX;
-                    if (Math.Abs(dx) > 0.5f)
-                    {
-                        Vector3 pos = rt.position;
-                        pos.x += dx;
-                        rt.position = pos;
-                    }
-
-                    if (!_escMesh3Logged)
-                    {
-                        _escMesh3Logged = true;
-                        try { t.ForceMeshUpdate(true, true); } catch { }
-                        TMP_TextInfo ti = t.textInfo;
-                        if (ti != null && ti.meshInfo != null && ti.characterCount > 0)
-                        {
-                            float mnX = float.MaxValue, mxX = float.MinValue;
-                            for (int k = 0; k < ti.characterCount; k++)
-                            {
-                                if (!ti.characterInfo[k].isVisible) continue;
-                                int mi = ti.characterInfo[k].materialReferenceIndex;
-                                if (mi < 0 || mi >= ti.meshInfo.Length) continue;
-                                Vector3[] vv = ti.meshInfo[mi].vertices;
-                                int vi = ti.characterInfo[k].vertexIndex;
-                                if (vv == null || vi < 0 || vi + 3 >= vv.Length) continue;
-                                for (int q = 0; q < 4; q++)
-                                {
-                                    if (vv[vi + q].x < mnX) mnX = vv[vi + q].x;
-                                    if (vv[vi + q].x > mxX) mxX = vv[vi + q].x;
-                                }
-                            }
-                            if (mxX > mnX)
-                            {
-                                Vector3 wmn = t.transform.TransformPoint(new Vector3(mnX, 0, 0));
-                                Vector3 wmx = t.transform.TransformPoint(new Vector3(mxX, 0, 0));
-                                FaRtlPlugin.Log.LogInfo("[ESCMESH3] meshLocalX=[" + mnX.ToString("F0") + "," + mxX.ToString("F0")
-                                    + "] meshLocalCenterX=" + ((mnX + mxX) * 0.5f).ToString("F0")
-                                    + " worldMeshCenterX=" + ((wmn.x + wmx.x) * 0.5f).ToString("F0")
-                                    + " worldMeshMinX=" + wmn.x.ToString("F0")
-                                    + " worldMeshMaxX=" + wmx.x.ToString("F0")
-                                    + " rectCenterLocalX=" + t.rectTransform.rect.center.x.ToString("F0")
-                                    + " worldRectCX=" + rt.position.x.ToString("F0"));
-                            }
-                        }
-                    }
-                }
-
-                if (t.margin != Vector4.zero) t.margin = Vector4.zero;
-                FaRtl.ForceCenterJustification(t);
-                int raw = (int)t.alignment;
-                int vert = raw & 0xFF00;
-                if (vert == 0) vert = 0x0100;
-                TextAlignmentOptions target = (TextAlignmentOptions)(vert | 2);
-                if (t.alignment != target) t.alignment = target;
-            }
-            catch (Exception ex)
-            {
-                FaRtlPlugin.Log.LogError("[ESCDIAG] err: " + ex.Message);
-            }
-        }
-
-        [HarmonyPatch(typeof(Canvas), "SendWillRenderCanvases")]
-        [HarmonyPostfix]
-        public static void CanvasSendWillRenderCanvasesPostfix()
-        {
-            try
-            {
-                if (_escPromptRef != null && _escPromptRef.gameObject != null
-                    && _escPromptRef.gameObject.activeInHierarchy)
-                {
-                    CenterEscPromptWorld(_escPromptRef);
-                }
-
-                var all = Resources.FindObjectsOfTypeAll<TMP_Text>();
-                for (int i = 0; i < all.Length; i++)
-                {
-                    var o = all[i];
-                    if (o == null || o.gameObject == null || !o.gameObject.activeInHierarchy) continue;
-                    if (!IsShortEscRtl(o)) continue;
-
-                    if (_escScanLogCount < 20 && _escCenteredSet.Add(o))
-                    {
-                        _escScanLogCount++;
-                        string s = o.text ?? "";
-                        StringBuilder hx = new StringBuilder();
-                        for (int k = 0; k < Math.Min(s.Length, 40); k++)
-                            hx.Append(((int)s[k]).ToString("X4")).Append(' ');
-                        FaRtlPlugin.Log.LogInfo("[ESCSCAN] '" + o.name
-                            + "' parent='" + (o.transform.parent != null ? o.transform.parent.name : "null")
-                            + "' len=" + s.Length + " hex=" + hx);
-                    }
-
-                    CenterEscPromptWorld(o);
-                }
-            }
-            catch { }
+            _lastShiftedBgMinX = float.NaN;
+            _lastShiftedBgMaxX = float.NaN;
+            _lastTooltipDescRef = null;
+            _lastTooltipDescText = null;
+            _lastTooltipDescW = float.NaN;
+            _lastTooltipHasBg = false;
+            _lastTooltipBgMinX = float.NaN;
+            _lastTooltipBgMaxX = float.NaN;
+            _lastTooltipBgMinY = float.NaN;
+            _lastTooltipBgMaxY = float.NaN;
         }
 
         private static RectTransform AsRectTransform(object obj)
@@ -510,10 +190,520 @@ namespace CasualtiesFaRtl
             return null;
         }
 
-        internal static bool TryGetDescBgLocalBounds(TMP_Text desc, out float bgMinX, out float bgMaxX)
+        // --- Trade menu overlap fix: keep haggle button aligned above hug/threaten/sleep; move/fit entire rep panel group as a rigid body ---
+        private static RectTransform GetRectTransformField(FieldInfo f, object inst)
+        {
+            if (f == null || inst == null) return null;
+            return AsRectTransform(f.GetValue(inst));
+        }
+
+        private static void GetWorldRect(
+            RectTransform rt, Vector3[] corners,
+            out float minX, out float maxX, out float minY, out float maxY)
+        {
+            rt.GetWorldCorners(corners);
+            minX = corners[0].x;
+            maxX = corners[0].x;
+            minY = corners[0].y;
+            maxY = corners[0].y;
+            for (int i = 1; i < 4; i++)
+            {
+                float x = corners[i].x;
+                float y = corners[i].y;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+
+        private static void GetCombinedWorldRect(
+            RectTransform r1, RectTransform r2, RectTransform r3,
+            out float minX, out float maxX, out float minY, out float maxY)
+        {
+            minX = float.MaxValue;
+            maxX = float.MinValue;
+            minY = float.MaxValue;
+            maxY = float.MinValue;
+            RectTransform[] arr = new RectTransform[] { r1, r2, r3 };
+            for (int i = 0; i < arr.Length; i++)
+            {
+                RectTransform r = arr[i];
+                if (r == null || !r.gameObject.activeInHierarchy) continue;
+                float a, b, c, d;
+                GetWorldRect(r, _tradeCornersC, out a, out b, out c, out d);
+                if (a < minX) minX = a;
+                if (b > maxX) maxX = b;
+                if (c < minY) minY = c;
+                if (d > maxY) maxY = d;
+            }
+        }
+
+        private static RectTransform FindLowestCommonAncestor(Transform a, Transform b)
+        {
+            if (a == null || b == null) return null;
+            Transform curA = a;
+            while (curA != null)
+            {
+                Transform curB = b;
+                while (curB != null)
+                {
+                    if (curA == curB)
+                        return curA as RectTransform;
+                    curB = curB.parent;
+                }
+                curA = curA.parent;
+            }
+            return null;
+        }
+
+        private static Transform FindDirectChildToward(Transform ancestor, Transform descendant)
+        {
+            if (ancestor == null || descendant == null || ancestor == descendant) return null;
+            Transform cur = descendant;
+            while (cur != null && cur.parent != null)
+            {
+                if (cur.parent == ancestor) return cur;
+                cur = cur.parent;
+            }
+            return null;
+        }
+
+        private static bool ContainsAll(Transform container, Transform t1, Transform t2, Transform t3)
+        {
+            if (container == null) return false;
+            if (t1 != null && t1 != container && !t1.IsChildOf(container)) return false;
+            if (t2 != null && t2 != container && !t2.IsChildOf(container)) return false;
+            if (t3 != null && t3 != container && !t3.IsChildOf(container)) return false;
+            return true;
+        }
+
+        private static bool OverlapsHierarchy(Transform a, Transform b)
+        {
+            if (a == null || b == null) return false;
+            return a == b || a.IsChildOf(b) || b.IsChildOf(a);
+        }
+
+        private static void AddUniqueTopTransform(List<Transform> list, Transform candidate)
+        {
+            if (candidate == null) return;
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                Transform existing = list[i];
+                if (existing == candidate || candidate.IsChildOf(existing))
+                    return;
+                if (existing.IsChildOf(candidate))
+                    list.RemoveAt(i);
+            }
+            list.Add(candidate);
+        }
+
+        private static RectTransform FindEnclosingRepImage(
+            RectTransform common, Transform btnTr,
+            RectTransform repBarRt, RectTransform repTextRt, RectTransform valTextRt,
+            float btnCenterX)
+        {
+            float tMinX, tMaxX, tMinY, tMaxY;
+            GetCombinedWorldRect(repBarRt, repTextRt, valTextRt, out tMinX, out tMaxX, out tMinY, out tMaxY);
+            if (tMaxX <= tMinX) return null;
+
+            float cMinX, cMaxX, cMinY, cMaxY;
+            GetWorldRect(common, _tradeCornersC, out cMinX, out cMaxX, out cMinY, out cMaxY);
+            float commonW = cMaxX - cMinX;
+
+            RectTransform best = null;
+            float bestArea = float.MaxValue;
+            int count = common.childCount;
+            for (int i = 0; i < count; i++)
+            {
+                Transform ch = common.GetChild(i);
+                if (ch == null || ch == btnTr || !ch.gameObject.activeInHierarchy) continue;
+                if (btnTr != null && OverlapsHierarchy(ch, btnTr)) continue;
+                Graphic g = ch.GetComponent<Graphic>();
+                if (g == null || g is TMP_Text || g is Text) continue;
+                RectTransform crt = ch as RectTransform;
+                if (crt == null) continue;
+
+                float rMinX, rMaxX, rMinY, rMaxY;
+                GetWorldRect(crt, _tradeCornersC, out rMinX, out rMaxX, out rMinY, out rMaxY);
+                float rw = rMaxX - rMinX;
+                float rh = rMaxY - rMinY;
+                if (rw <= 12f || rh <= 12f) continue;
+                if (commonW > 12f && rw >= commonW * 0.98f) continue;
+                if (rMinX > tMinX + 2f || rMaxX < tMaxX - 2f || rMinY > tMinY + 2f || rMaxY < tMaxY - 2f) continue;
+                if ((rMinX + rMaxX) * 0.5f <= btnCenterX) continue;
+
+                float area = rw * rh;
+                if (area < bestArea)
+                {
+                    bestArea = area;
+                    best = crt;
+                }
+            }
+            return best;
+        }
+
+        private static RectTransform PickNameBox(
+            RectTransform nameTextRt, RectTransform common, RectTransform repBoxRt, RectTransform btnRt)
+        {
+            if (nameTextRt == null || !nameTextRt.gameObject.activeInHierarchy) return null;
+            if (nameTextRt == repBoxRt || nameTextRt.IsChildOf(repBoxRt)) return null;
+
+            float rMinX, rMaxX, rMinY, rMaxY;
+            GetWorldRect(repBoxRt, _tradeCornersC, out rMinX, out rMaxX, out rMinY, out rMaxY);
+            float repW = rMaxX - rMinX;
+
+            RectTransform chosen = nameTextRt;
+            Transform cur = nameTextRt.parent;
+            while (cur != null && cur != common)
+            {
+                RectTransform crt = cur as RectTransform;
+                if (crt == null) break;
+                if (repBoxRt.IsChildOf(cur) || (btnRt != null && btnRt.IsChildOf(cur))) break;
+                float cnMinX, cnMaxX, cnMinY, cnMaxY;
+                GetWorldRect(crt, _tradeCornersC, out cnMinX, out cnMaxX, out cnMinY, out cnMaxY);
+                float cw = cnMaxX - cnMinX;
+                float ch = cnMaxY - cnMinY;
+                if (repW > 12f && cw > repW * 1.15f) break;
+                if (ch > (rMaxY - rMinY) * 1.5f) break;
+                chosen = crt;
+                cur = cur.parent;
+            }
+            return chosen;
+        }
+
+        private static void PinChildIfInside(Transform repBoxRt, Transform child)
+        {
+            if (child == null || child == repBoxRt || !child.IsChildOf(repBoxRt)) return;
+            for (int i = 0; i < _pinnedBtns.Count; i++)
+            {
+                if (_pinnedBtns[i] == child) return;
+            }
+            _pinnedBtns.Add(child);
+            _pinnedPos.Add(child.position);
+            _pinnedScale.Add(child.localScale);
+        }
+
+        private static void FixTradePanelOverlap(object playerCam)
+        {
+            try
+            {
+                if (playerCam == null || _pcTradeMenuField == null) return;
+                GameObject tradeMenu = _pcTradeMenuField.GetValue(playerCam) as GameObject;
+                if (tradeMenu == null || !tradeMenu.activeInHierarchy) return;
+
+                RectTransform btnRt = GetRectTransformField(_pcHaggleBtnField, playerCam);
+                RectTransform haggleImgRt = GetRectTransformField(_pcHaggleImgField, playerCam);
+                if (btnRt == null || !btnRt.gameObject.activeInHierarchy)
+                    btnRt = haggleImgRt;
+                if (btnRt == null || !btnRt.gameObject.activeInHierarchy) return;
+
+                RectTransform repBarRt = GetRectTransformField(_pcRepBarField, playerCam);
+                if (repBarRt == null || !repBarRt.gameObject.activeInHierarchy) return;
+                RectTransform repTextRt = GetRectTransformField(_pcRepTextField, playerCam);
+                RectTransform valTextRt = GetRectTransformField(_pcValTextField, playerCam);
+                RectTransform threatenRt = GetRectTransformField(_pcThreatenBtnField, playerCam);
+                RectTransform sleepRt = GetRectTransformField(_pcSleepBtnField, playerCam);
+                RectTransform hugRt = GetRectTransformField(_pcHugBtnField, playerCam);
+                RectTransform playerInvRt = GetRectTransformField(_pcPlayerInvField, playerCam);
+                RectTransform traderInvRt = GetRectTransformField(_pcTraderInvField, playerCam);
+                RectTransform giveObjRt = GetRectTransformField(_pcGiveObjField, playerCam);
+
+                RectTransform common = FindLowestCommonAncestor(btnRt, repBarRt);
+                if (common == null) return;
+
+                float bMinX, bMaxX, bMinY, bMaxY;
+                GetWorldRect(btnRt, _tradeCornersA, out bMinX, out bMaxX, out bMinY, out bMaxY);
+                if (haggleImgRt != null && haggleImgRt != btnRt && haggleImgRt.gameObject.activeInHierarchy &&
+                    haggleImgRt.IsChildOf(btnRt))
+                {
+                    float imnX, imxX, imnY, imyY;
+                    GetWorldRect(haggleImgRt, _tradeCornersC, out imnX, out imxX, out imnY, out imyY);
+                    if (imnX < bMinX) bMinX = imnX;
+                    if (imxX > bMaxX) bMaxX = imxX;
+                    if (imnY < bMinY) bMinY = imnY;
+                    if (imyY > bMaxY) bMaxY = imyY;
+                }
+
+                float bW = bMaxX - bMinX;
+                if (bW <= 4f) return;
+                float bCenterX = (bMinX + bMaxX) * 0.5f;
+
+                Transform btnBranch = FindDirectChildToward(common, btnRt);
+                RectTransform repBranch = FindDirectChildToward(common, repBarRt) as RectTransform;
+                RectTransform repBoxRt = null;
+                if (repBranch != null && repBranch != btnBranch &&
+                    (btnBranch == null || !OverlapsHierarchy(repBranch, btnBranch)) &&
+                    ContainsAll(repBranch, repBarRt, repTextRt, valTextRt))
+                {
+                    repBoxRt = repBranch;
+                }
+                else
+                {
+                    repBoxRt = FindEnclosingRepImage(common, btnBranch, repBarRt, repTextRt, valTextRt, bCenterX);
+                    if (repBoxRt == null &&
+                        common != tradeMenu.transform &&
+                        ContainsAll(common, repBarRt, repTextRt, valTextRt))
+                    {
+                        float cMinX, cMaxX, cMinY, cMaxY;
+                        GetWorldRect(common, _tradeCornersC, out cMinX, out cMaxX, out cMinY, out cMaxY);
+                        if ((cMaxX - cMinX) < bW * 6f && (cMinX + cMaxX) * 0.5f > bCenterX)
+                            repBoxRt = common;
+                    }
+                }
+                if (repBoxRt == null) return;
+
+                if (repBoxRt.parent != null && repBoxRt.parent.GetComponent<HorizontalLayoutGroup>() != null)
+                {
+                    if (_tradeFixLogCount < 2)
+                    {
+                        _tradeFixLogCount++;
+                        FaRtlPlugin.Log.LogInfo("[TRADEFIX] skipped (HorizontalLayoutGroup on '" + repBoxRt.parent.name + "')");
+                    }
+                    return;
+                }
+
+                float rMinX, rMaxX, rMinY, rMaxY;
+                GetWorldRect(repBoxRt, _tradeCornersB, out rMinX, out rMaxX, out rMinY, out rMaxY);
+                float repW = rMaxX - rMinX;
+                float repH = rMaxY - rMinY;
+                if (repW <= 4f || repH <= 4f) return;
+                if (bMaxY <= rMinY + 1f || bMinY >= rMaxY - 1f) return;
+                if (bMinX >= rMinX) return;
+
+                float gapWorld = 4f * Math.Max(0.5f, Math.Abs(repBoxRt.lossyScale.x));
+                float targetMinX = bMaxX + gapWorld;
+                if (rMinX >= targetMinX - 0.5f) return;
+
+                Canvas canvas = repBoxRt.GetComponentInParent<Canvas>();
+                Camera cam = (canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay) ? canvas.worldCamera : null;
+                float rightLimitWorld = float.MaxValue;
+                RectTransform rootRt = (canvas != null && canvas.rootCanvas != null)
+                    ? (canvas.rootCanvas.transform as RectTransform)
+                    : (canvas != null ? canvas.transform as RectTransform : null);
+                if (rootRt != null)
+                {
+                    Vector2 scrRightLocal;
+                    if (RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                            rootRt, new Vector2(Screen.width - 4f, Screen.height * 0.5f), cam, out scrRightLocal))
+                    {
+                        rightLimitWorld = rootRt.TransformPoint(scrRightLocal).x;
+                    }
+                }
+
+                if (playerInvRt != null && playerInvRt.gameObject.activeInHierarchy &&
+                    !OverlapsHierarchy(repBoxRt, playerInvRt))
+                {
+                    float pMinX, pMaxX, pMinY, pMaxY;
+                    GetWorldRect(playerInvRt, _tradeCornersC, out pMinX, out pMaxX, out pMinY, out pMaxY);
+                    if (pMaxX - pMinX > 40f && pMinX > targetMinX + repW * 0.65f && pMinX - gapWorld < rightLimitWorld)
+                    {
+                        rightLimitWorld = pMinX - gapWorld;
+                    }
+                }
+
+                RectTransform nameTextRt = GetRectTransformField(_pcNameTextField, playerCam);
+                RectTransform nameBoxRt = PickNameBox(nameTextRt, common, repBoxRt, btnRt);
+                float oldNameTopY = 0f;
+                float oldNameGapY = 0f;
+                if (nameBoxRt != null)
+                {
+                    float nnMinX, nnMaxX, nnMinY, nnMaxY;
+                    GetWorldRect(nameBoxRt, _tradeCornersC, out nnMinX, out nnMaxX, out nnMinY, out nnMaxY);
+                    oldNameTopY = nnMaxY;
+                    oldNameGapY = rMinY - nnMaxY;
+                }
+
+                _repGroup.Clear();
+                _pinnedBtns.Clear();
+                _pinnedPos.Clear();
+                _pinnedScale.Clear();
+
+                AddUniqueTopTransform(_repGroup, repBoxRt);
+                if (repBoxRt == common)
+                {
+                    PinChildIfInside(repBoxRt, btnRt);
+                    PinChildIfInside(repBoxRt, threatenRt);
+                    PinChildIfInside(repBoxRt, sleepRt);
+                    PinChildIfInside(repBoxRt, hugRt);
+                    PinChildIfInside(repBoxRt, playerInvRt);
+                    PinChildIfInside(repBoxRt, traderInvRt);
+                    PinChildIfInside(repBoxRt, giveObjRt);
+                }
+                else
+                {
+                    float padX = 4f * Math.Max(0.5f, Math.Abs(repBoxRt.lossyScale.x));
+                    float padY = 4f * Math.Max(0.5f, Math.Abs(repBoxRt.lossyScale.y));
+                    int cCount = common.childCount;
+                    for (int i = 0; i < cCount; i++)
+                    {
+                        Transform ch = common.GetChild(i);
+                        if (ch == null || ch == repBoxRt || ch == btnBranch || !ch.gameObject.activeInHierarchy) continue;
+                        if (OverlapsHierarchy(ch, btnRt)) continue;
+                        if (nameBoxRt != null && OverlapsHierarchy(ch, nameBoxRt)) continue;
+                        if (threatenRt != null && OverlapsHierarchy(ch, threatenRt)) continue;
+                        if (sleepRt != null && OverlapsHierarchy(ch, sleepRt)) continue;
+                        if (hugRt != null && OverlapsHierarchy(ch, hugRt)) continue;
+                        if (playerInvRt != null && OverlapsHierarchy(ch, playerInvRt)) continue;
+                        if (traderInvRt != null && OverlapsHierarchy(ch, traderInvRt)) continue;
+                        if (giveObjRt != null && OverlapsHierarchy(ch, giveObjRt)) continue;
+
+                        RectTransform crt = ch as RectTransform;
+                        if (crt == null) continue;
+
+                        bool isKnownRepMember = OverlapsHierarchy(ch, repBarRt)
+                            || (repTextRt != null && OverlapsHierarchy(ch, repTextRt))
+                            || (valTextRt != null && OverlapsHierarchy(ch, valTextRt));
+
+                        if (!isKnownRepMember)
+                        {
+                            float cmnX, cmxX, cmnY, cmyY;
+                            GetWorldRect(crt, _tradeCornersC, out cmnX, out cmxX, out cmnY, out cmyY);
+                            float cw = cmxX - cmnX;
+                            float chh = cmyY - cmnY;
+                            if (cw > repW * 1.15f || chh > repH * 1.15f) continue;
+                            float ccx = (cmnX + cmxX) * 0.5f;
+                            float ccy = (cmnY + cmyY) * 0.5f;
+                            if (ccx < rMinX - padX || ccx > rMaxX + padX || ccy < rMinY - padY || ccy > rMaxY + padY) continue;
+                        }
+                        AddUniqueTopTransform(_repGroup, ch);
+                    }
+                }
+
+                float availW = rightLimitWorld - targetMinX;
+                float appliedScale = 1f;
+                if (availW < repW && availW >= repW * 0.60f)
+                {
+                    appliedScale = Mathf.Clamp(availW / repW, 0.65f, 1f);
+                }
+
+                float oldTopY = rMaxY;
+                float anchorX = rMinX;
+                float anchorY = oldTopY;
+                for (int i = 0; i < _repGroup.Count; i++)
+                {
+                    Transform tr = _repGroup[i];
+                    Vector3 p = tr.position;
+                    p.x = targetMinX + (p.x - anchorX) * appliedScale;
+                    p.y = oldTopY + (p.y - anchorY) * appliedScale;
+                    tr.position = p;
+                    if (appliedScale < 0.999f)
+                    {
+                        Vector3 ls = tr.localScale;
+                        ls.x *= appliedScale;
+                        ls.y *= appliedScale;
+                        tr.localScale = ls;
+                    }
+                }
+
+                for (int i = 0; i < _pinnedBtns.Count; i++)
+                {
+                    Transform pTr = _pinnedBtns[i];
+                    if (appliedScale < 0.999f)
+                    {
+                        Vector3 sc = _pinnedScale[i];
+                        sc.x /= appliedScale;
+                        sc.y /= appliedScale;
+                        pTr.localScale = sc;
+                    }
+                    pTr.position = _pinnedPos[i];
+                }
+
+                float nrMinX, nrMaxX, nrMinY, nrMaxY;
+                GetWorldRect(repBoxRt, _tradeCornersB, out nrMinX, out nrMaxX, out nrMinY, out nrMaxY);
+                float fixDx = targetMinX - nrMinX;
+                float fixDy = oldTopY - nrMaxY;
+                if (Math.Abs(fixDx) > 0.25f || Math.Abs(fixDy) > 0.25f)
+                {
+                    for (int i = 0; i < _repGroup.Count; i++)
+                    {
+                        Transform tr = _repGroup[i];
+                        Vector3 p = tr.position;
+                        p.x += fixDx;
+                        p.y += fixDy;
+                        tr.position = p;
+                    }
+                    for (int i = 0; i < _pinnedBtns.Count; i++)
+                        _pinnedBtns[i].position = _pinnedPos[i];
+                    nrMinX += fixDx;
+                    nrMaxX += fixDx;
+                    nrMinY += fixDy;
+                    nrMaxY += fixDy;
+                }
+
+                float finalRCenterX = (nrMinX + nrMaxX) * 0.5f;
+                if (nameBoxRt != null)
+                {
+                    float nnMinX, nnMaxX, nnMinY, nnMaxY;
+                    GetWorldRect(nameBoxRt, _tradeCornersC, out nnMinX, out nnMaxX, out nnMinY, out nnMaxY);
+                    float nCenterX = (nnMinX + nnMaxX) * 0.5f;
+                    float ndx = finalRCenterX - nCenterX;
+                    if (nnMinX + ndx < targetMinX)
+                        ndx = targetMinX - nnMinX;
+                    float ndy = 0f;
+                    if (appliedScale < 0.999f || Math.Abs(oldNameTopY - nnMaxY) > 0.5f)
+                        ndy = (nrMinY - oldNameGapY) - nnMaxY;
+                    Vector3 np = nameBoxRt.position;
+                    np.x += ndx;
+                    np.y += ndy;
+                    nameBoxRt.position = np;
+                }
+
+                if (_tradeFixLogCount < 4)
+                {
+                    _tradeFixLogCount++;
+                    StringBuilder gNames = new StringBuilder();
+                    for (int i = 0; i < _repGroup.Count; i++)
+                    {
+                        if (i > 0) gNames.Append(',');
+                        gNames.Append(_repGroup[i].name);
+                    }
+                    FaRtlPlugin.Log.LogInfo("[TRADEFIX] common='" + common.name
+                        + "' btnInRep=" + btnRt.IsChildOf(repBoxRt)
+                        + " scale=" + appliedScale.ToString("F2")
+                        + " repX=[" + rMinX.ToString("F0") + "->" + nrMinX.ToString("F0") + "]"
+                        + " group=[" + gNames + "]");
+                }
+
+                _repGroup.Clear();
+                _pinnedBtns.Clear();
+                _pinnedPos.Clear();
+                _pinnedScale.Clear();
+            }
+            catch { }
+        }
+
+        [HarmonyPatch(typeof(PlayerCamera), "UpdateTradeTexts")]
+        [HarmonyPostfix]
+        public static void PlayerCameraUpdateTradeTextsPostfix(object __instance)
+        {
+            FixTradePanelOverlap(__instance);
+        }
+
+        [HarmonyPatch(typeof(PlayerCamera), "ToggleTradeMenu")]
+        [HarmonyPostfix]
+        public static void PlayerCameraToggleTradeMenuPostfix(object __instance)
+        {
+            FixTradePanelOverlap(__instance);
+        }
+
+        [HarmonyPatch(typeof(PlayerCamera), "RefreshTraderInventories")]
+        [HarmonyPostfix]
+        public static void PlayerCameraRefreshTraderInventoriesPostfix(object __instance)
+        {
+            FaRtl.MarginCacheVersion++;
+            FixTradePanelOverlap(__instance);
+        }
+
+        private static bool TryGetDescBgLocalBoundsFull(
+            TMP_Text desc,
+            out float bgMinX, out float bgMaxX,
+            out float bgMinY, out float bgMaxY)
         {
             bgMinX = 0f;
             bgMaxX = 0f;
+            bgMinY = 0f;
+            bgMaxY = 0f;
             if (desc == null || !object.ReferenceEquals(desc, _gdDescObj)) return false;
             if (_gdDescBgRt == null || !_gdDescBgRt.gameObject.activeInHierarchy) return false;
 
@@ -523,17 +713,29 @@ namespace CasualtiesFaRtl
             _gdDescBgRt.GetWorldCorners(_bgCorners);
             float minX = float.MaxValue;
             float maxX = float.MinValue;
+            float minY = float.MaxValue;
+            float maxY = float.MinValue;
             for (int i = 0; i < 4; i++)
             {
                 Vector3 local = textRt.InverseTransformPoint(_bgCorners[i]);
                 if (local.x < minX) minX = local.x;
                 if (local.x > maxX) maxX = local.x;
+                if (local.y < minY) minY = local.y;
+                if (local.y > maxY) maxY = local.y;
             }
-            if (maxX - minX <= 12f) return false;
+            if (maxX - minX <= 12f || maxY - minY <= 12f) return false;
 
             bgMinX = minX;
             bgMaxX = maxX;
+            bgMinY = minY;
+            bgMaxY = maxY;
             return true;
+        }
+
+        internal static bool TryGetDescBgLocalBounds(TMP_Text desc, out float bgMinX, out float bgMaxX)
+        {
+            float bgMinY, bgMaxY;
+            return TryGetDescBgLocalBoundsFull(desc, out bgMinX, out bgMaxX, out bgMinY, out bgMaxY);
         }
 
         internal static void RecordDescShiftApplied(float bgMinX, float bgMaxX)
@@ -585,18 +787,8 @@ namespace CasualtiesFaRtl
                 }
                 if (maxTextY <= minTextY) return;
 
-                _gdDescBgRt.GetWorldCorners(_bgCorners);
-                float bgMinX = float.MaxValue, bgMaxX = float.MinValue;
-                float bgMinY = float.MaxValue, bgMaxY = float.MinValue;
-                for (int i = 0; i < 4; i++)
-                {
-                    Vector3 local = desc.rectTransform.InverseTransformPoint(_bgCorners[i]);
-                    if (local.x < bgMinX) bgMinX = local.x;
-                    if (local.x > bgMaxX) bgMaxX = local.x;
-                    if (local.y < bgMinY) bgMinY = local.y;
-                    if (local.y > bgMaxY) bgMaxY = local.y;
-                }
-                if (bgMaxX - bgMinX <= 12f || bgMaxY - bgMinY <= 12f) return;
+                float bgMinX, bgMaxX, bgMinY, bgMaxY;
+                if (!TryGetDescBgLocalBoundsFull(desc, out bgMinX, out bgMaxX, out bgMinY, out bgMaxY)) return;
 
                 float bottomPad = 4f;
                 float neededBottomY = minTextY - bottomPad;
@@ -665,7 +857,8 @@ namespace CasualtiesFaRtl
             }
             if (!hasDigit) return value;
 
-            return value.Substring(0, numberEnd) + " کالری" + value.Substring(end);
+            string number = value.Substring(numberStart, numberEnd - numberStart);
+            return value.Substring(0, numberStart) + number + "\u00A0\u06A9\u0627\u0644\u0631\u06CC" + value.Substring(end);
         }
 
         private static void AlignCalorieValueRight(TMP_Text text)
@@ -673,7 +866,9 @@ namespace CasualtiesFaRtl
             if (text == null) return;
             int vertical = ((int)text.alignment) & 0xFF00;
             if (vertical == 0) vertical = 0x0100;
-            text.alignment = (TextAlignmentOptions)(vertical | 4);
+            TextAlignmentOptions target = (TextAlignmentOptions)(vertical | 4);
+            if (text.alignment != target)
+                text.alignment = target;
         }
 
         [HarmonyPatch(typeof(TMP_Text), "text", MethodType.Setter)]
@@ -693,7 +888,8 @@ namespace CasualtiesFaRtl
             {
                 MouseTooltipNames.Remove(__instance);
                 if (!__instance.enableWordWrapping) __instance.enableWordWrapping = true;
-                __instance.alignment = TextAlignmentOptions.TopRight;
+                if (__instance.alignment != TextAlignmentOptions.TopRight)
+                    __instance.alignment = TextAlignmentOptions.TopRight;
             }
             value = FaRtl.ShapeFor(__instance, value);
         }
@@ -703,9 +899,8 @@ namespace CasualtiesFaRtl
         public static void TmpSetTextPostfix(TMP_Text __instance, string value)
         {
             if (__instance == null) return;
-            if (!FaRtl.ContainsRtl(value)) return;
+            if (!FaRtl.HasState(__instance) && !FaRtl.ContainsRtl(value)) return;
             FlipAlignment(__instance);
-            FixEscPromptLayout(__instance);
         }
 
         public static void TmpSetTextMethodPrefix(TMP_Text __instance, ref string sourceText)
@@ -723,7 +918,8 @@ namespace CasualtiesFaRtl
             {
                 MouseTooltipNames.Remove(__instance);
                 if (!__instance.enableWordWrapping) __instance.enableWordWrapping = true;
-                __instance.alignment = TextAlignmentOptions.TopRight;
+                if (__instance.alignment != TextAlignmentOptions.TopRight)
+                    __instance.alignment = TextAlignmentOptions.TopRight;
             }
             sourceText = FaRtl.ShapeFor(__instance, sourceText);
         }
@@ -731,9 +927,8 @@ namespace CasualtiesFaRtl
         public static void TmpSetTextMethodPostfix(TMP_Text __instance, string sourceText)
         {
             if (__instance == null) return;
-            if (!FaRtl.ContainsRtl(sourceText)) return;
+            if (!FaRtl.HasState(__instance) && !FaRtl.ContainsRtl(sourceText)) return;
             FlipAlignment(__instance);
-            FixEscPromptLayout(__instance);
         }
 
         [HarmonyPatch(typeof(TMP_Text), "alignment", MethodType.Setter)]
@@ -746,14 +941,7 @@ namespace CasualtiesFaRtl
                 value = TextAlignmentOptions.TopLeft;
                 return;
             }
-            if (IsEscLorePrompt(__instance))
-            {
-                int vert = ((int)value) & 0xFF00;
-                if (vert == 0) vert = 0x0100;
-                value = (TextAlignmentOptions)(vert | 2);
-                return;
-            }
-            if (FaRtl.ContainsRtl(__instance.text))
+            if (FaRtl.HasState(__instance) || FaRtl.ContainsRtl(__instance.text))
             {
                 value = FaRtl.FlipAlignmentOption(value);
             }
@@ -771,7 +959,7 @@ namespace CasualtiesFaRtl
             FaRtl.PreWrapBeforeRebuild(__instance);
         }
 
-        // --- GenerateTextMesh Prefix: alignment + fontScale only (NEVER mutate m_text or call GetPreferredValues here) ---
+        // --- GenerateTextMesh Prefix: alignment + fontScale + cached margin ---
         [HarmonyPatch(typeof(TextMeshProUGUI), "GenerateTextMesh")]
         [HarmonyPrefix]
         public static void UguiGeneratePrefix(TMP_Text __instance)
@@ -786,12 +974,11 @@ namespace CasualtiesFaRtl
             FaRtl.PrepareForGenerate(__instance);
         }
 
-        // --- wrap-order, typewriter & hover box vertex alignment: runs after TMP computed its mesh ---
+        // --- wrap-order, typewriter & hover box vertex alignment ---
         [HarmonyPatch(typeof(TextMeshProUGUI), "GenerateTextMesh")]
         [HarmonyPostfix]
         public static void UguiGeneratePostfix(TMP_Text __instance)
         {
-            if (!_genHookLogged) { _genHookLogged = true; FaRtlPlugin.Log.LogInfo("[RTLgen] UGUI GenerateTextMesh hook alive"); }
             FaRtl.FixWrappedLineOrder(__instance);
         }
 
@@ -799,7 +986,6 @@ namespace CasualtiesFaRtl
         [HarmonyPostfix]
         public static void WorldGeneratePostfix(TMP_Text __instance)
         {
-            if (!_genHookLogged) { _genHookLogged = true; FaRtlPlugin.Log.LogInfo("[RTLgen] world TMP GenerateTextMesh hook alive"); }
             FaRtl.FixWrappedLineOrder(__instance);
         }
 
@@ -862,35 +1048,55 @@ namespace CasualtiesFaRtl
                 {
                     _gdNameObj = name;
                     MouseTooltipNames.Add(name);
-                    if (FaRtl.ContainsRtl(name.text) && name.enableWordWrapping)
+                    string nameTxt = name.text;
+                    if (FaRtl.ContainsRtl(nameTxt) && name.enableWordWrapping)
                         name.enableWordWrapping = false;
-                    name.alignment = TextAlignmentOptions.TopLeft;
+                    if (name.alignment != TextAlignmentOptions.TopLeft)
+                        name.alignment = TextAlignmentOptions.TopLeft;
                 }
 
                 if (desc != null)
                 {
                     _gdDescObj = desc;
-                    if (string.IsNullOrEmpty(desc.text))
+                    string descText = desc.text;
+                    if (string.IsNullOrEmpty(descText))
                     {
                         MouseTooltipNames.Remove(desc);
-                        if (_origDescWrapCaptured)
+                        if (_origDescWrapCaptured && desc.enableWordWrapping != _origDescWrapValue)
                             desc.enableWordWrapping = _origDescWrapValue;
-                        _lastShiftedBgMinX = float.NaN;
-                        _lastShiftedBgMaxX = float.NaN;
+                        ResetTooltipCache();
                     }
-                    else if (!FaRtl.ContainsRtl(desc.text))
+                    else if (!FaRtl.ContainsRtl(descText))
                     {
                         MouseTooltipNames.Add(desc);
                         if (desc.enableWordWrapping) desc.enableWordWrapping = false;
-                        desc.alignment = TextAlignmentOptions.TopLeft;
-                        _lastShiftedBgMinX = float.NaN;
-                        _lastShiftedBgMaxX = float.NaN;
+                        if (desc.alignment != TextAlignmentOptions.TopLeft)
+                            desc.alignment = TextAlignmentOptions.TopLeft;
+                        ResetTooltipCache();
                     }
                     else
                     {
                         MouseTooltipNames.Remove(desc);
                         if (!desc.enableWordWrapping) desc.enableWordWrapping = true;
-                        desc.alignment = TextAlignmentOptions.TopRight;
+                        if (desc.alignment != TextAlignmentOptions.TopRight)
+                            desc.alignment = TextAlignmentOptions.TopRight;
+
+                        float descW = desc.rectTransform != null ? desc.rectTransform.rect.width : -1f;
+                        float bgMinX, bgMaxX, bgMinY, bgMaxY;
+                        bool hasBg = TryGetDescBgLocalBoundsFull(desc, out bgMinX, out bgMaxX, out bgMinY, out bgMaxY);
+
+                        bool changed = !object.ReferenceEquals(desc, _lastTooltipDescRef)
+                            || !string.Equals(descText, _lastTooltipDescText, StringComparison.Ordinal)
+                            || float.IsNaN(_lastTooltipDescW)
+                            || Math.Abs(descW - _lastTooltipDescW) > 0.5f
+                            || hasBg != _lastTooltipHasBg
+                            || (hasBg && (Math.Abs(bgMinX - _lastTooltipBgMinX) > 0.5f
+                                       || Math.Abs(bgMaxX - _lastTooltipBgMaxX) > 0.5f
+                                       || Math.Abs(bgMinY - _lastTooltipBgMinY) > 0.5f
+                                       || Math.Abs(bgMaxY - _lastTooltipBgMaxY) > 0.5f));
+
+                        if (!changed) return;
+
                         FaRtl.PreWrapBeforeRebuild(desc);
                         if (desc.rectTransform != null)
                             LayoutRebuilder.ForceRebuildLayoutImmediate(desc.rectTransform);
@@ -899,8 +1105,8 @@ namespace CasualtiesFaRtl
                         desc.SetVerticesDirty();
                         EnsureDescBgEnclosesText(desc);
 
-                        float bgMinX, bgMaxX;
-                        if (TryGetDescBgLocalBounds(desc, out bgMinX, out bgMaxX))
+                        hasBg = TryGetDescBgLocalBoundsFull(desc, out bgMinX, out bgMaxX, out bgMinY, out bgMaxY);
+                        if (hasBg)
                         {
                             if (float.IsNaN(_lastShiftedBgMaxX) ||
                                 Math.Abs(bgMaxX - _lastShiftedBgMaxX) > 0.5f ||
@@ -914,6 +1120,15 @@ namespace CasualtiesFaRtl
                             _lastShiftedBgMinX = float.NaN;
                             _lastShiftedBgMaxX = float.NaN;
                         }
+
+                        _lastTooltipDescRef = desc;
+                        _lastTooltipDescText = desc.text;
+                        _lastTooltipDescW = desc.rectTransform != null ? desc.rectTransform.rect.width : -1f;
+                        _lastTooltipHasBg = hasBg;
+                        _lastTooltipBgMinX = hasBg ? bgMinX : float.NaN;
+                        _lastTooltipBgMaxX = hasBg ? bgMaxX : float.NaN;
+                        _lastTooltipBgMinY = hasBg ? bgMinY : float.NaN;
+                        _lastTooltipBgMaxY = hasBg ? bgMaxY : float.NaN;
                     }
                 }
             }
@@ -931,7 +1146,8 @@ namespace CasualtiesFaRtl
                 if (t == null) return;
                 if (IsCursorHint(t))
                 {
-                    t.alignment = TextAlignmentOptions.TopLeft;
+                    if (t.alignment != TextAlignmentOptions.TopLeft)
+                        t.alignment = TextAlignmentOptions.TopLeft;
                     return;
                 }
                 TextAlignmentOptions flipped = FaRtl.FlipAlignmentOption(t.alignment);
@@ -966,14 +1182,32 @@ namespace CasualtiesFaRtl
 
     internal static class FaRtl
     {
-        private static bool _forcingEscMeshUpdate;
         private static readonly char[] LineSplit = { '\n' };
+        private static readonly char[] PunctChars =
+        {
+            '.', '!', '?', ',', ';', ':', '\u061F', '\u060C', '\u061B', '\u2026'
+        };
+        private static readonly Vector3[] _sibCorners = new Vector3[4];
+        private static readonly List<Graphic> _tmpGraphics = new List<Graphic>(8);
+        internal static int MarginCacheVersion = 0;
 
         private static FieldInfo FindTmpField(string name)
         {
             try
             {
                 return typeof(TMP_Text).GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static MethodInfo FindTmpMethod(string name)
+        {
+            try
+            {
+                return typeof(TMP_Text).GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
             }
             catch
             {
@@ -1004,14 +1238,22 @@ namespace CasualtiesFaRtl
         private static readonly FieldInfo _fFontSize = FindTmpField("m_fontSize");
         private static readonly FieldInfo _fFontSizeMax = FindTmpField("m_fontSizeMax");
         private static readonly FieldInfo _fMargin = FindTmpField("m_margin");
+        private static readonly FieldInfo _fMarginWidth = FindTmpField("m_marginWidth");
+        private static readonly FieldInfo _fMarginHeight = FindTmpField("m_marginHeight");
+        private static readonly MethodInfo _mComputeMarginSize = FindTmpMethod("ComputeMarginSize");
         private static readonly FieldInfo _fHavePropsChanged = FindTmpField("m_havePropertiesChanged");
-        private static readonly FieldInfo _fInputParsingReq = FindTmpField("m_isInputParsingRequired");
         private static readonly FieldInfo _fBackingStringDirty = FindTmpField("m_IsTextBackingStringDirty");
         private static readonly FieldInfo _fInputSource = FindTmpField("m_inputSource");
         private static readonly FieldInfo _fPrefWidthDirty = FindTmpField("m_isPreferredWidthDirty");
         private static readonly FieldInfo _fPrefHeightDirty = FindTmpField("m_isPreferredHeightDirty");
         private static readonly FieldInfo _fIsAutoSizeSet = FindTmpField("m_IsAutoSizePointSizeSet");
         private static readonly object _inputSourceTextStringVal = ResolveInputSourceTextString(_fInputSource);
+
+        internal static bool HasState(TMP_Text t)
+        {
+            State st;
+            return t != null && _states.TryGetValue(t, out st);
+        }
 
         public static bool ContainsArabic(string s)
         {
@@ -1047,6 +1289,11 @@ namespace CasualtiesFaRtl
             return a;
         }
 
+        private static float WrapWidthTolerance(float w)
+        {
+            return w < 48f ? Math.Max(0.05f, w * 0.02f) : 2f;
+        }
+
         public static string Shape(string s)
         {
             int[] starts;
@@ -1060,15 +1307,15 @@ namespace CasualtiesFaRtl
 
             if (hadState && existing.RawSource == s && existing.Visual != null)
             {
-                ApplyFontScale(target, existing, 0.92f);
+                ApplyFontScale(target, existing, 1.0f);
                 existing.NeedsFix = true;
                 if (target != null && !existing.IsInputField && !target.enableAutoSizing &&
                     !Patches.IsCursorHint(target) && !Patches.IsTooltipNameObj(target) &&
                     !string.IsNullOrEmpty(existing.Logical) && !HasPresentationForms(existing.Logical))
                 {
                     float curWrapW = GetWrapWidthIfEligible(target);
-                    if (curWrapW > 48f &&
-                        (Math.Abs(curWrapW - existing.WrappedForWidth) > 2f ||
+                    if (curWrapW > 0f &&
+                        (Math.Abs(curWrapW - existing.WrappedForWidth) > WrapWidthTolerance(curWrapW) ||
                          Math.Abs(existing.AppliedFontSize - existing.WrappedForFontSize) > 0.1f))
                     {
                         int[] newStarts;
@@ -1140,7 +1387,7 @@ namespace CasualtiesFaRtl
                     HasOrigMargin = hadState && existing.HasOrigMargin,
                     OrigMargin = hadState ? existing.OrigMargin : target.margin
                 };
-                ApplyFontScale(target, st, 0.92f);
+                ApplyFontScale(target, st, 1.0f);
             }
 
             int[] paraStarts;
@@ -1152,7 +1399,7 @@ namespace CasualtiesFaRtl
                 wrapW = GetWrapWidthIfEligible(target);
             }
 
-            if (wrapW > 48f && !HasPresentationForms(logicalNorm))
+            if (wrapW > 0f && !HasPresentationForms(logicalNorm))
             {
                 visual = ShapeCoreWrapped(target, logicalNorm, wrapW, out paraStarts);
             }
@@ -1179,13 +1426,10 @@ namespace CasualtiesFaRtl
                 st.Visual = visual;
                 st.ParaStarts = paraStarts;
                 st.WrappedForWidth = wrapW;
-                st.WrappedForFontSize = wrapW > 48f ? st.AppliedFontSize : -1f;
+                st.WrappedForFontSize = wrapW > 0f ? st.AppliedFontSize : -1f;
                 _states.Remove(target);
                 _states.Add(target, st);
             }
-
-            if (_loggedTexts.Count < 60 && _loggedTexts.Add(visual))
-                FaRtlPlugin.Log.LogInfo("[RTLset] shaped len=" + visual.Length + " start=" + visual.Substring(0, Math.Min(40, visual.Length)));
 
             return visual;
         }
@@ -1204,7 +1448,8 @@ namespace CasualtiesFaRtl
             Rect rect = rt.rect;
             Vector4 m = t.margin;
             float availW = rect.width - m.x - m.z;
-            if (availW <= 48f) return -1f;
+            float minW = (t is TextMeshPro) ? 1f : 48f;
+            if (availW <= minW) return -1f;
             try
             {
                 ContentSizeFitter csf = t.GetComponent<ContentSizeFitter>();
@@ -1282,7 +1527,6 @@ namespace CasualtiesFaRtl
             if (target == null) return;
             if (_fBackingStringDirty != null) _fBackingStringDirty.SetValue(target, false);
             if (_fInputSource != null && _inputSourceTextStringVal != null) _fInputSource.SetValue(target, _inputSourceTextStringVal);
-            if (_fInputParsingReq != null) _fInputParsingReq.SetValue(target, true);
             if (_fHavePropsChanged != null) _fHavePropsChanged.SetValue(target, true);
             if (_fPrefWidthDirty != null) _fPrefWidthDirty.SetValue(target, true);
             if (_fPrefHeightDirty != null) _fPrefHeightDirty.SetValue(target, true);
@@ -1294,6 +1538,16 @@ namespace CasualtiesFaRtl
             if (_fMargin != null)
             {
                 _fMargin.SetValue(target, margin);
+                if (_mComputeMarginSize != null)
+                {
+                    try { _mComputeMarginSize.Invoke(target, null); } catch { }
+                }
+                else if (target.rectTransform != null)
+                {
+                    Rect r = target.rectTransform.rect;
+                    if (_fMarginWidth != null) _fMarginWidth.SetValue(target, r.width - margin.x - margin.z);
+                    if (_fMarginHeight != null) _fMarginHeight.SetValue(target, r.height - margin.y - margin.w);
+                }
                 if (_fHavePropsChanged != null) _fHavePropsChanged.SetValue(target, true);
                 if (_fPrefWidthDirty != null) _fPrefWidthDirty.SetValue(target, true);
                 if (_fPrefHeightDirty != null) _fPrefHeightDirty.SetValue(target, true);
@@ -1304,87 +1558,12 @@ namespace CasualtiesFaRtl
             }
         }
 
-        public static void ForceCenterJustification(TMP_Text t)
+        private static void ApplyAlignmentDirect(TMP_Text t, bool isKnownCursorHint)
         {
             if (t == null) return;
-            if (_fLineJustif != null)
-            {
-                try
-                {
-                    int cur = Convert.ToInt32(_fLineJustif.GetValue(t));
-                    if (cur != 2)
-                        _fLineJustif.SetValue(t, Enum.ToObject(_fLineJustif.FieldType, 2));
-                }
-                catch { }
-            }
-            if (_fHorizAlign != null)
-            {
-                try
-                {
-                    int cur = Convert.ToInt32(_fHorizAlign.GetValue(t));
-                    if (cur != 2)
-                        _fHorizAlign.SetValue(t, Enum.ToObject(_fHorizAlign.FieldType, 2));
-                }
-                catch { }
-            }
-        }
-
-        internal static int CenterValueFor(FieldInfo f)
-        {
-            if (f == null) return -1;
-            Type ft = f.FieldType;
-            if (!ft.IsEnum) return -1;
-            foreach (string name in Enum.GetNames(ft))
-            {
-                if (name == "Center")
-                    return Convert.ToInt32(Enum.Parse(ft, name));
-            }
-            return -1;
-        }
-
-        private static void ApplyAlignmentDirect(TMP_Text t)
-        {
-            if (t == null) return;
-            TextAlignmentOptions targetAlign;
-            if (Patches.IsCursorHint(t))
-            {
-                targetAlign = TextAlignmentOptions.TopLeft;
-            }
-            else if (Patches.IsEscLorePrompt(t))
-            {
-                int vert = ((int)t.alignment) & 0xFF00;
-                if (vert == 0) vert = 0x0100;
-                targetAlign = (TextAlignmentOptions)(vert | 2);
-                int ljC = CenterValueFor(_fLineJustif);
-                if (_fLineJustif != null && ljC >= 0)
-                    _fLineJustif.SetValue(t, Enum.ToObject(_fLineJustif.FieldType, ljC));
-
-                int haC = CenterValueFor(_fHorizAlign);
-                if (_fHorizAlign != null && haC >= 0)
-                    _fHorizAlign.SetValue(t, Enum.ToObject(_fHorizAlign.FieldType, haC));
-
-                t.alignment = targetAlign;
-                if (!_forcingEscMeshUpdate)
-                {
-                    _forcingEscMeshUpdate = true;
-                    try
-                    {
-                        t.ForceMeshUpdate(true, true);
-                    }
-                    finally
-                    {
-                        _forcingEscMeshUpdate = false;
-                    }
-                }
-            }
-            else if (ContainsRtl(t.text))
-            {
-                targetAlign = FlipAlignmentOption(t.alignment);
-            }
-            else
-            {
-                return;
-            }
+            TextAlignmentOptions targetAlign = isKnownCursorHint
+                ? TextAlignmentOptions.TopLeft
+                : FlipAlignmentOption(t.alignment);
 
             if (targetAlign != t.alignment)
             {
@@ -1415,7 +1594,7 @@ namespace CasualtiesFaRtl
                     t.alignment = targetAlign;
                 }
             }
-            else if (!Patches.IsCursorHint(t) && !Patches.IsEscLorePrompt(t) && ContainsRtl(t.text) && _fLineJustif != null)
+            else if (!isKnownCursorHint && _fLineJustif != null)
             {
                 try
                 {
@@ -1429,10 +1608,18 @@ namespace CasualtiesFaRtl
 
         private static string ShapeSingleLine(string logicalLine)
         {
-            string clean = SpaceBeforePunct.Replace(logicalLine, "$1").TrimEnd();
+            string clean = logicalLine;
+            if (clean.IndexOfAny(PunctChars) >= 0)
+                clean = SpaceBeforePunct.Replace(clean, "$1");
+            clean = clean.TrimEnd();
             string processed = ProcessLine(clean);
             processed = PadSpriteTags(processed);
-            return LeadPunctSpace.Replace(processed, "$1");
+            if (processed.Length > 1 && IsStandalonePunct(processed[0]) &&
+                (processed[1] == ' ' || processed[1] == '\t' || IsStandalonePunct(processed[1])))
+            {
+                processed = LeadPunctSpace.Replace(processed, "$1");
+            }
+            return processed;
         }
 
         private static string ShapeCore(string s, out int[] paraStarts)
@@ -1485,7 +1672,7 @@ namespace CasualtiesFaRtl
             while (activeCount > 1 && IsVisuallyEmptyLine(origLines[activeCount - 1]))
                 activeCount--;
 
-            float maxLineW = availW > 54f ? Math.Min(availW - 4f, availW * 0.985f) : availW;
+            float maxLineW = availW > 54f ? Math.Min(availW - 4f, availW * 0.985f) : (availW * 0.98f);
             List<string> wrappedLogicalLines = new List<string>(activeCount + 4);
             for (int i = 0; i < activeCount; i++)
             {
@@ -1525,7 +1712,10 @@ namespace CasualtiesFaRtl
                 return;
             }
 
-            string clean = SpaceBeforePunct.Replace(para, "$1").TrimEnd();
+            string clean = para;
+            if (clean.IndexOfAny(PunctChars) >= 0)
+                clean = SpaceBeforePunct.Replace(clean, "$1");
+            clean = clean.TrimEnd();
             if (clean.Length == 0)
             {
                 outLines.Add("");
@@ -2066,7 +2256,6 @@ namespace CasualtiesFaRtl
             public string Visual;
             public int[] ParaStarts;
             public bool NeedsFix;
-            public bool Logged;
             public int TypewriterK = -1;
             public float OriginalFontSize = -1f;
             public float OriginalFontSizeMax = -1f;
@@ -2080,13 +2269,18 @@ namespace CasualtiesFaRtl
             public Vector4 OrigMargin;
             public int VisualMismatchCount;
             public int LastMismatchFrame = -1;
+            public float CachedMarginForWidth = -1f;
+            public int CachedParentChildCount = -1;
+            public int CachedGrandParentChildCount = -1;
+            public float CachedRightMargin = -1f;
+            public int CachedMarginVersion = -1;
+            public int CachedMarginFrame = -1;
+            public int CachedMarginRechecks = 0;
         }
 
         private static readonly ConditionalWeakTable<TMP_Text, State> _states = new ConditionalWeakTable<TMP_Text, State>();
-        private static bool _stateMissLogged;
         private static bool _wrapErrorLogged;
-        private static bool _twLogged;
-        private static readonly HashSet<string> _loggedTexts = new HashSet<string>();
+        private static int _marginLogCount;
 
         // Runs BEFORE ParseInputText + SetArraySizes (in Rebuild(PreRender), OnPreRenderObject, or GlobalDarkTooltipPostfix)
         public static void PreWrapBeforeRebuild(TMP_Text t)
@@ -2107,13 +2301,18 @@ namespace CasualtiesFaRtl
                     }
                 }
 
-                ApplyAlignmentDirect(t);
+                if (Patches.IsCursorHint(t))
+                {
+                    ApplyAlignmentDirect(t, true);
+                    return;
+                }
 
                 State st;
                 if (_states.TryGetValue(t, out st))
                 {
+                    ApplyAlignmentDirect(t, false);
+
                     if (!st.IsInputField &&
-                        !Patches.IsCursorHint(t) &&
                         !Patches.IsTooltipNameObj(t) &&
                         !Patches.IsTooltipDescObj(t) &&
                         (((int)t.alignment) & 0xFF) == 4 &&
@@ -2126,26 +2325,26 @@ namespace CasualtiesFaRtl
                             st.HasOrigMargin = true;
                             st.OrigMargin = t.margin;
                         }
-                        float neededRight = ComputeRightSiblingIconMargin(t, st.OrigMargin);
+                        float neededRight = GetCachedRightSiblingIconMargin(t, st);
                         Vector4 targetMargin = new Vector4(st.OrigMargin.x, st.OrigMargin.y, neededRight, st.OrigMargin.w);
                         if ((t.margin - targetMargin).sqrMagnitude > 0.25f)
                         {
                             SetMarginDirect(t, targetMargin);
+                            didMeasure = true;
                         }
                     }
 
-                    SetFontScaleDirect(t, st, 0.92f);
+                    SetFontScaleDirect(t, st, 1.0f);
 
                     if (!st.IsInputField &&
                         !t.enableAutoSizing &&
-                        !Patches.IsCursorHint(t) &&
                         !Patches.IsTooltipNameObj(t) &&
                         !string.IsNullOrEmpty(st.Logical) &&
                         !HasPresentationForms(st.Logical))
                     {
                         float wrapW = GetWrapWidthIfEligible(t);
-                        if (wrapW > 48f &&
-                            (Math.Abs(wrapW - st.WrappedForWidth) > 2f ||
+                        if (wrapW > 0f &&
+                            (Math.Abs(wrapW - st.WrappedForWidth) > WrapWidthTolerance(wrapW) ||
                              Math.Abs(st.AppliedFontSize - st.WrappedForFontSize) > 0.1f))
                         {
                             int[] newStarts;
@@ -2179,37 +2378,93 @@ namespace CasualtiesFaRtl
             {
                 if (t == null) return;
 
-                ApplyAlignmentDirect(t);
+                if (Patches.IsCursorHint(t))
+                {
+                    ApplyAlignmentDirect(t, true);
+                    return;
+                }
 
                 State st;
-                if (_states.TryGetValue(t, out st))
-                {
-                    if (!st.IsInputField &&
-                        !Patches.IsCursorHint(t) &&
-                        !Patches.IsTooltipNameObj(t) &&
-                        !Patches.IsTooltipDescObj(t) &&
-                        (((int)t.alignment) & 0xFF) == 4 &&
-                        t.rectTransform != null &&
-                        !string.IsNullOrEmpty(st.Visual) &&
-                        st.Visual.IndexOf('\n') < 0)
-                    {
-                        if (!st.HasOrigMargin)
-                        {
-                            st.HasOrigMargin = true;
-                            st.OrigMargin = t.margin;
-                        }
-                        float neededRight = ComputeRightSiblingIconMargin(t, st.OrigMargin);
-                        Vector4 targetMargin = new Vector4(st.OrigMargin.x, st.OrigMargin.y, neededRight, st.OrigMargin.w);
-                        if ((t.margin - targetMargin).sqrMagnitude > 0.25f)
-                        {
-                            SetMarginDirect(t, targetMargin);
-                        }
-                    }
+                if (!_states.TryGetValue(t, out st))
+                    return;
 
-                    SetFontScaleDirect(t, st, 0.92f);
+                ApplyAlignmentDirect(t, false);
+
+                if (!st.IsInputField &&
+                    !Patches.IsTooltipNameObj(t) &&
+                    !Patches.IsTooltipDescObj(t) &&
+                    (((int)t.alignment) & 0xFF) == 4 &&
+                    t.rectTransform != null &&
+                    !string.IsNullOrEmpty(st.Visual) &&
+                    st.Visual.IndexOf('\n') < 0)
+                {
+                    if (!st.HasOrigMargin)
+                    {
+                        st.HasOrigMargin = true;
+                        st.OrigMargin = t.margin;
+                    }
+                    float neededRight = GetCachedRightSiblingIconMargin(t, st);
+                    Vector4 targetMargin = new Vector4(st.OrigMargin.x, st.OrigMargin.y, neededRight, st.OrigMargin.w);
+                    if ((t.margin - targetMargin).sqrMagnitude > 0.25f)
+                    {
+                        SetMarginDirect(t, targetMargin);
+                    }
                 }
+
+                SetFontScaleDirect(t, st, 1.0f);
             }
             catch { }
+        }
+
+        private static float GetCachedRightSiblingIconMargin(TMP_Text t, State st)
+        {
+            RectTransform textRt = t.rectTransform;
+            if (textRt == null) return st.OrigMargin.z;
+            float curW = textRt.rect.width;
+            Transform parent = t.transform.parent;
+            int pCount = parent != null ? parent.childCount : 0;
+            int gpCount = (parent != null && parent.parent != null) ? parent.parent.childCount : 0;
+            int curFrame = Time.frameCount;
+
+            bool layoutChanged = st.CachedRightMargin < 0f
+                || st.CachedMarginVersion != MarginCacheVersion
+                || Math.Abs(curW - st.CachedMarginForWidth) > 1f
+                || pCount != st.CachedParentChildCount
+                || gpCount != st.CachedGrandParentChildCount;
+
+            if (!layoutChanged)
+            {
+                if (st.CachedRightMargin <= st.OrigMargin.z + 0.5f &&
+                    st.CachedMarginRechecks < 4 &&
+                    st.CachedMarginFrame != curFrame)
+                {
+                    st.CachedMarginRechecks++;
+                    st.CachedMarginFrame = curFrame;
+                }
+                else
+                {
+                    return st.CachedRightMargin;
+                }
+            }
+            else
+            {
+                st.CachedMarginRechecks = 0;
+                st.CachedMarginFrame = curFrame;
+            }
+
+            float needed = ComputeRightSiblingIconMargin(t, st.OrigMargin);
+            st.CachedMarginForWidth = curW;
+            st.CachedParentChildCount = pCount;
+            st.CachedGrandParentChildCount = gpCount;
+            st.CachedMarginVersion = MarginCacheVersion;
+            st.CachedRightMargin = needed;
+            if (needed > st.OrigMargin.z + 2f && _marginLogCount < 5)
+            {
+                _marginLogCount++;
+                FaRtlPlugin.Log.LogInfo("[RTLmargin] '" + t.name + "' rightMargin=" + needed.ToString("F1")
+                    + " rectW=" + curW.ToString("F0"));
+            }
+            return needed;
         }
 
         private static float ComputeRightSiblingIconMargin(TMP_Text t, Vector4 origMargin)
@@ -2219,28 +2474,31 @@ namespace CasualtiesFaRtl
                 RectTransform textRt = t.rectTransform;
                 if (textRt == null) return origMargin.z;
                 Rect textRect = textRt.rect;
-                if (textRect.width < 80f || textRect.height < 8f || textRect.height > 64f) return origMargin.z;
-
-                Transform parent = t.transform.parent;
-                if (parent == null) return origMargin.z;
+                if (textRect.width < 80f || textRect.height < 8f || textRect.height > 96f) return origMargin.z;
 
                 float bestRight = origMargin.z;
-                Vector3[] corners = new Vector3[4];
 
-                CheckSiblingIcons(parent, t.transform, null, textRt, textRect, corners, ref bestRight);
+                if (t.transform.childCount > 0)
+                    CheckSiblingIcons(t.transform, null, null, textRt, textRect, _sibCorners, ref bestRight);
 
-                Transform grandParent = parent.parent;
-                if (grandParent != null)
+                Transform parent = t.transform.parent;
+                if (parent != null)
                 {
-                    RectTransform parentRt = parent as RectTransform;
-                    if (parent.childCount <= 2 ||
-                        (parentRt != null && Mathf.Abs(parentRt.rect.width - textRect.width) <= 48f))
+                    CheckSiblingIcons(parent, t.transform, null, textRt, textRect, _sibCorners, ref bestRight);
+
+                    Transform grandParent = parent.parent;
+                    if (grandParent != null)
                     {
-                        CheckSiblingIcons(grandParent, parent, t.transform, textRt, textRect, corners, ref bestRight);
+                        RectTransform parentRt = parent as RectTransform;
+                        if (parent.childCount <= 6 ||
+                            (parentRt != null && Mathf.Abs(parentRt.rect.width - textRect.width) <= 48f))
+                        {
+                            CheckSiblingIcons(grandParent, parent, t.transform, textRt, textRect, _sibCorners, ref bestRight);
+                        }
                     }
                 }
 
-                float maxAllow = Mathf.Min(56f, textRect.width * 0.35f);
+                float maxAllow = Mathf.Min(96f, textRect.width * 0.45f);
                 if (bestRight > maxAllow) bestRight = maxAllow;
                 return Mathf.Max(origMargin.z, bestRight);
             }
@@ -2248,6 +2506,28 @@ namespace CasualtiesFaRtl
             {
                 return origMargin.z;
             }
+        }
+
+        private static bool IsCompactSymbolString(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            string t = s.Trim();
+            if (t.Length == 0 || t.Length > 2) return false;
+            for (int i = 0; i < t.Length; i++)
+            {
+                char c = t[i];
+                switch (c)
+                {
+                    case '?': case '>': case '<': case 'v': case 'V': case '^':
+                    case '+': case '-': case '\u25B6': case '\u25BC': case '\u25BA':
+                    case '\u25C0': case '\u25BE': case '\u25B2': case '\u25B8':
+                    case '\u25C2': case '\u25B3': case '\u25BD':
+                        break;
+                    default:
+                        return false;
+                }
+            }
+            return true;
         }
 
         private static void CheckSiblingIcons(
@@ -2259,9 +2539,17 @@ namespace CasualtiesFaRtl
             {
                 Transform sib = container.GetChild(i);
                 if (sib == null || sib == skipA || sib == skipB || !sib.gameObject.activeInHierarchy) continue;
-                if (sib.GetComponent<TMP_Text>() != null || sib.GetComponent<Text>() != null) continue;
                 if (sib.GetComponent<Scrollbar>() != null || sib.GetComponent<Mask>() != null || sib.GetComponent<RectMask2D>() != null) continue;
-                if (!HasVisibleIconGraphic(sib)) continue;
+
+                TMP_Text sibTmp = sib.GetComponent<TMP_Text>();
+                Text sibLeg = sib.GetComponent<Text>();
+                bool hasBtn = sib.GetComponent<Button>() != null || sib.GetComponent<Toggle>() != null;
+                bool isSymTmp = sibTmp != null && IsCompactSymbolString(sibTmp.text);
+                bool isSymLeg = sibLeg != null && IsCompactSymbolString(sibLeg.text);
+
+                if (sibTmp != null && !isSymTmp && !hasBtn) continue;
+                if (sibLeg != null && !isSymLeg && !hasBtn) continue;
+                if (!HasVisibleIconGraphic(sib, isSymTmp || isSymLeg)) continue;
 
                 RectTransform sibRt = sib as RectTransform;
                 if (sibRt == null) continue;
@@ -2282,32 +2570,40 @@ namespace CasualtiesFaRtl
 
                 float iconW = maxX - minX;
                 float iconH = maxY - minY;
-                if (iconW < 10f || iconW > 64f || iconH < 10f || iconH > 64f) continue;
-                if (iconW > textRect.width * 0.40f) continue;
+                if (iconW < 8f || iconW > 96f || iconH < 8f || iconH > 96f) continue;
+                if (iconW > textRect.width * 0.45f) continue;
 
                 if (minX <= textRect.xMin + textRect.width * 0.45f) continue;
                 if (minX >= textRect.xMax - 2f) continue;
-                if (maxX < textRect.xMax - 24f) continue;
+                if (maxX < textRect.xMax - 64f) continue;
 
                 float needed = (textRect.xMax - minX) + 4f;
                 if (needed > bestRight) bestRight = needed;
             }
         }
 
-        private static bool HasVisibleIconGraphic(Transform tr)
+        private static bool HasVisibleIconGraphic(Transform tr, bool allowSymbolText)
         {
             Button btn = tr.GetComponent<Button>();
             if (btn != null && btn.enabled) return true;
             Toggle tog = tr.GetComponent<Toggle>();
             if (tog != null && tog.enabled) return true;
 
-            Graphic[] graphics = tr.GetComponentsInChildren<Graphic>(false);
-            for (int i = 0; i < graphics.Length; i++)
+            try
             {
-                Graphic g = graphics[i];
-                if (g == null || !g.enabled || !g.gameObject.activeInHierarchy) continue;
-                if (g is TMP_Text || g is Text) continue;
-                if (g.color.a > 0.05f) return true;
+                tr.GetComponentsInChildren<Graphic>(false, _tmpGraphics);
+                int count = _tmpGraphics.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    Graphic g = _tmpGraphics[i];
+                    if (g == null || !g.enabled || !g.gameObject.activeInHierarchy) continue;
+                    if (!allowSymbolText && (g is TMP_Text || g is Text)) continue;
+                    if (g.color.a > 0.05f) return true;
+                }
+            }
+            finally
+            {
+                _tmpGraphics.Clear();
             }
             return false;
         }
@@ -2333,23 +2629,8 @@ namespace CasualtiesFaRtl
         {
             try
             {
-                ApplyAlignmentDirect(t);
-                if (Patches.IsEscLorePrompt(t))
-                {
-                    int ljC = CenterValueFor(_fLineJustif);
-                    if (_fLineJustif != null && ljC >= 0)
-                        _fLineJustif.SetValue(t, Enum.ToObject(_fLineJustif.FieldType, ljC));
-                    int haC = CenterValueFor(_fHorizAlign);
-                    if (_fHorizAlign != null && haC >= 0)
-                        _fHorizAlign.SetValue(t, Enum.ToObject(_fHorizAlign.FieldType, haC));
-                }
-
                 State st;
-                if (!_states.TryGetValue(t, out st))
-                {
-                    if (!_stateMissLogged) { _stateMissLogged = true; FaRtlPlugin.Log.LogInfo("[RTLwrap] state miss (text set outside .text hook or not Arabic)"); }
-                    return;
-                }
+                if (!_states.TryGetValue(t, out st)) return;
                 if (!st.NeedsFix) return;
 
                 TMP_TextInfo ti = t.textInfo;
@@ -2465,13 +2746,6 @@ namespace CasualtiesFaRtl
                                     tmp = li[a].descender; li[a].descender = li[b].descender; li[b].descender = tmp;
                                 }
                             }
-
-                            if (!st.Logged)
-                            {
-                                st.Logged = true;
-                                string cmp = t is TextMeshProUGUI ? "UGUI" : "WorldTMP";
-                                FaRtlPlugin.Log.LogInfo("[RTLwrap] vertex fix applied (" + cmp + " '" + SafeName(t) + "'): lines=" + n + " paras=" + starts.Length);
-                            }
                         }
                     }
                 }
@@ -2521,11 +2795,6 @@ namespace CasualtiesFaRtl
                     }
 
                     if (st.TypewriterK >= totalChars) st.TypewriterK = -1;
-                    if (!_twLogged)
-                    {
-                        _twLogged = true;
-                        FaRtlPlugin.Log.LogInfo("[RTLtw] typewriter reveal reordered top-down ('" + SafeName(t) + "')");
-                    }
                 }
 
                 float bgMinX, bgMaxX;
@@ -2586,18 +2855,11 @@ namespace CasualtiesFaRtl
                     }
                 }
 
-                if (Patches.IsEscLorePrompt(t) && charCount > 0)
-                {
-                    ForceCenterEscMesh(t, ci, meshes, charCount);
-                }
-
                 if (dirtyVerts)
                 {
                     t.UpdateVertexData(TMP_VertexDataUpdateFlags.Vertices);
                 }
 
-                // For AutoSize multi-line components, once AutoSize settles on its final fontSize,
-                // queue a single pre-wrapped rebuild for the next pass without dropping this frame's fixes.
                 if (t.enableAutoSizing && n > 1 && !st.AutoSizePreWrapped &&
                     !st.IsInputField && !Patches.IsCursorHint(t) && !Patches.IsTooltipNameObj(t) &&
                     !string.IsNullOrEmpty(st.Logical) && !HasPresentationForms(st.Logical))
@@ -2609,7 +2871,7 @@ namespace CasualtiesFaRtl
                         catch { autoSizeDone = true; }
                     }
                     float wrapW = GetWrapWidthIfEligible(t);
-                    if (autoSizeDone && wrapW > 48f)
+                    if (autoSizeDone && wrapW > 0f)
                     {
                         st.AutoSizePreWrapped = true;
                         int[] newStarts;
@@ -2634,73 +2896,6 @@ namespace CasualtiesFaRtl
                     FaRtlPlugin.Log.LogError("[RTLwrap] vertex adjustment failed: " + ex);
                 }
             }
-        }
-
-        private static string SafeName(TMP_Text t)
-        {
-            try { return t != null && t.gameObject != null ? t.gameObject.name : "<null>"; }
-            catch { return "<err>"; }
-        }
-
-        private static void ForceCenterEscMesh(TMP_Text t, TMP_CharacterInfo[] ci, TMP_MeshInfo[] meshes, int charCount)
-        {
-            try
-            {
-                ForceCenterJustification(t);
-                RectTransform rt = t.rectTransform;
-                if (rt == null) return;
-                float targetCenterX = rt.rect.center.x;
-
-                float minX = float.MaxValue, maxX = float.MinValue;
-                for (int k = 0; k < charCount; k++)
-                {
-                    if (!ci[k].isVisible) continue;
-                    int mi = ci[k].materialReferenceIndex;
-                    if (mi < 0 || mi >= meshes.Length) continue;
-                    Vector3[] verts = meshes[mi].vertices;
-                    int vi = ci[k].vertexIndex;
-                    if (verts == null || vi < 0 || vi + 3 >= verts.Length) continue;
-                    for (int q = 0; q < 4; q++)
-                    {
-                        float vx = verts[vi + q].x;
-                        if (vx < minX) minX = vx;
-                        if (vx > maxX) maxX = vx;
-                    }
-                }
-                if (maxX <= minX) return;
-                float currentCenter = (minX + maxX) * 0.5f;
-                float dx = targetCenterX - currentCenter;
-                if (Math.Abs(dx) < 0.5f) return;
-
-                for (int k = 0; k < charCount; k++)
-                {
-                    if (!ci[k].isVisible) continue;
-                    int mi = ci[k].materialReferenceIndex;
-                    if (mi < 0 || mi >= meshes.Length) continue;
-                    Vector3[] verts = meshes[mi].vertices;
-                    int vi = ci[k].vertexIndex;
-                    if (verts == null || vi < 0 || vi + 3 >= verts.Length) continue;
-                    for (int q = 0; q < 4; q++) verts[vi + q].x += dx;
-                    ci[k].topLeft.x += dx;
-                    ci[k].topRight.x += dx;
-                    ci[k].bottomLeft.x += dx;
-                    ci[k].bottomRight.x += dx;
-                    ci[k].vertex_BL.position.x += dx;
-                    ci[k].vertex_TL.position.x += dx;
-                    ci[k].vertex_TR.position.x += dx;
-                    ci[k].vertex_BR.position.x += dx;
-                }
-                t.UpdateVertexData(TMP_VertexDataUpdateFlags.Vertices);
-
-                if (Patches._escMeshShiftLogCount < 5)
-                {
-                    Patches._escMeshShiftLogCount++;
-                    FaRtlPlugin.Log.LogInfo("[ESCMESH] dx=" + dx.ToString("F0")
-                        + " currentCenter=" + currentCenter.ToString("F0")
-                        + " targetCenter=" + targetCenterX.ToString("F0"));
-                }
-            }
-            catch { }
         }
 
         private static bool HasPresentationForms(string s)
@@ -3299,3 +3494,4 @@ namespace CasualtiesFaRtl
         }
     }
 }
+```
