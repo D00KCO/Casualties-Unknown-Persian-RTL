@@ -39,6 +39,8 @@
 3. Launch the game and select **Persian (`FA`)** in the **Language** menu.
 
 ---
+nexus mod page
+https://www.nexusmods.com/scavprototype/mods/1676?tab=files
 
 ## 📄 License
 Distributed under the MIT License. See `LICENSE` for more information.
