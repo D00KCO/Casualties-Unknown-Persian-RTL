@@ -1,4 +1,3 @@
-
 ```csharp
 using System;
 using System.Collections.Generic;
@@ -15,20 +14,18 @@ using UnityEngine.UI;
 
 namespace CasualtiesFaRtl
 {
-    [BepInPlugin("com.sabanet.casualties.fa.rtl", "Casualties Unknown FA RTL", "1.22.0")]
+    [BepInPlugin("com.sabanet.casualties.fa.rtl", "Casualties Unknown FA RTL", "1.22.1")]
     public class FaRtlPlugin : BaseUnityPlugin
     {
         private static Harmony _harmony;
-
         private void Awake()
         {
             Log = Logger;
             _harmony = new Harmony("com.sabanet.casualties.fa.rtl");
             _harmony.PatchAll(typeof(Patches));
             PatchOptionalTmpMethods();
-            Logger.LogInfo("Persian RTL render patch initialized (v1.22.0, optimized, tradefix3, worldwrap).");
+            Logger.LogInfo("Persian RTL render patch initialized (v1.22.1).");
         }
-
         private static void PatchOptionalTmpMethods()
         {
             try
@@ -45,7 +42,6 @@ namespace CasualtiesFaRtl
             {
                 Log.LogWarning("Optional hook TextMeshProUGUI.Rebuild skipped: " + ex.Message);
             }
-
             try
             {
                 MethodInfo preWorld = AccessTools.Method(typeof(TextMeshPro), "OnPreRenderObject");
@@ -59,7 +55,6 @@ namespace CasualtiesFaRtl
             {
                 Log.LogWarning("Optional hook TextMeshPro.OnPreRenderObject skipped: " + ex.Message);
             }
-
             try
             {
                 MethodInfo[] methods = typeof(TMP_Text).GetMethods(
@@ -88,15 +83,12 @@ namespace CasualtiesFaRtl
                 Log.LogWarning("Optional hook TMP_Text.SetText skipped: " + ex.Message);
             }
         }
-
         internal static ManualLogSource Log;
     }
-
     internal static class Patches
     {
         internal static bool InHandleTooltip = false;
         internal static int HandleTooltipFrame = -1;
-
         private static TMP_Text _gdNameObj;
         private static TMP_Text _gdDescObj;
         private static RectTransform _gdDescBgRt;
@@ -105,7 +97,6 @@ namespace CasualtiesFaRtl
         private static float _lastShiftedBgMaxX = float.NaN;
         private static bool _origDescWrapCaptured = false;
         private static bool _origDescWrapValue = true;
-
         // Tooltip steady-state cache to avoid per-frame layout/mesh rebuilds
         private static TMP_Text _lastTooltipDescRef;
         private static string _lastTooltipDescText;
@@ -115,21 +106,7 @@ namespace CasualtiesFaRtl
         private static float _lastTooltipBgMaxX = float.NaN;
         private static float _lastTooltipBgMinY = float.NaN;
         private static float _lastTooltipBgMaxY = float.NaN;
-
-        // Verified PlayerCamera trade UI fields
-        private static readonly FieldInfo _pcTradeMenuField = AccessTools.Field(typeof(PlayerCamera), "tradeMenu");
-        private static readonly FieldInfo _pcHaggleBtnField = AccessTools.Field(typeof(PlayerCamera), "tradeHaggleButton");
-        private static readonly FieldInfo _pcHaggleImgField = AccessTools.Field(typeof(PlayerCamera), "traderHagglebutton");
-        private static readonly FieldInfo _pcThreatenBtnField = AccessTools.Field(typeof(PlayerCamera), "tradeThreatenButton");
-        private static readonly FieldInfo _pcSleepBtnField = AccessTools.Field(typeof(PlayerCamera), "tradeSleepButton");
-        private static readonly FieldInfo _pcHugBtnField = AccessTools.Field(typeof(PlayerCamera), "tradeHugButton");
-        private static readonly FieldInfo _pcRepBarField = AccessTools.Field(typeof(PlayerCamera), "traderRepBar");
-        private static readonly FieldInfo _pcRepTextField = AccessTools.Field(typeof(PlayerCamera), "traderRepText");
-        private static readonly FieldInfo _pcValTextField = AccessTools.Field(typeof(PlayerCamera), "traderValueText");
-        private static readonly FieldInfo _pcNameTextField = AccessTools.Field(typeof(PlayerCamera), "traderNameText");
-        private static readonly FieldInfo _pcPlayerInvField = AccessTools.Field(typeof(PlayerCamera), "playerInventory");
-        private static readonly FieldInfo _pcTraderInvField = AccessTools.Field(typeof(PlayerCamera), "traderInventory");
-        private static readonly FieldInfo _pcGiveObjField = AccessTools.Field(typeof(PlayerCamera), "tradeGiveObject");
+        // Reusable buffers for trade panel alignment (zero per-call allocations)
         private static readonly Vector3[] _tradeCornersA = new Vector3[4];
         private static readonly Vector3[] _tradeCornersB = new Vector3[4];
         private static readonly Vector3[] _tradeCornersC = new Vector3[4];
@@ -138,32 +115,20 @@ namespace CasualtiesFaRtl
         private static readonly List<Vector3> _pinnedPos = new List<Vector3>(4);
         private static readonly List<Vector3> _pinnedScale = new List<Vector3>(4);
         private static int _tradeFixLogCount = 0;
-
-        private static FieldInfo _gdNameField =
-            AccessTools.Field(typeof(GlobalDark), "tooltipNameObj");
-        private static FieldInfo _gdDescField =
-            AccessTools.Field(typeof(GlobalDark), "tooltipDescObj");
-        private static readonly FieldInfo _gdDescriptionBackgroundField =
-            AccessTools.Field(typeof(GlobalDark), "hoverDescriptionBackground");
-
         internal static readonly HashSet<TMP_Text> MouseTooltipNames = new HashSet<TMP_Text>();
-
         internal static bool IsTooltipNameObj(TMP_Text t)
         {
             return t != null && object.ReferenceEquals(t, _gdNameObj);
         }
-
         internal static bool IsTooltipDescObj(TMP_Text t)
         {
             return t != null && object.ReferenceEquals(t, _gdDescObj);
         }
-
         internal static bool IsCursorHint(TMP_Text t)
         {
             if (t == null) return false;
             return MouseTooltipNames.Contains(t);
         }
-
         private static void ResetTooltipCache()
         {
             _lastShiftedBgMinX = float.NaN;
@@ -177,26 +142,17 @@ namespace CasualtiesFaRtl
             _lastTooltipBgMinY = float.NaN;
             _lastTooltipBgMaxY = float.NaN;
         }
-
-        private static RectTransform AsRectTransform(object obj)
+        private static RectTransform ToRect(Component comp)
         {
-            if (obj == null) return null;
-            RectTransform rt = obj as RectTransform;
-            if (rt != null) return rt;
-            GameObject go = obj as GameObject;
-            if (go != null) return go.GetComponent<RectTransform>();
-            Component comp = obj as Component;
-            if (comp != null) return comp.GetComponent<RectTransform>();
-            return null;
+            if (comp == null) return null;
+            RectTransform rt = comp as RectTransform;
+            return rt != null ? rt : comp.GetComponent<RectTransform>();
         }
-
+        private static RectTransform ToRect(GameObject go)
+        {
+            return go != null ? go.GetComponent<RectTransform>() : null;
+        }
         // --- Trade menu overlap fix: keep haggle button aligned above hug/threaten/sleep; move/fit entire rep panel group as a rigid body ---
-        private static RectTransform GetRectTransformField(FieldInfo f, object inst)
-        {
-            if (f == null || inst == null) return null;
-            return AsRectTransform(f.GetValue(inst));
-        }
-
         private static void GetWorldRect(
             RectTransform rt, Vector3[] corners,
             out float minX, out float maxX, out float minY, out float maxY)
@@ -216,7 +172,6 @@ namespace CasualtiesFaRtl
                 if (y > maxY) maxY = y;
             }
         }
-
         private static void GetCombinedWorldRect(
             RectTransform r1, RectTransform r2, RectTransform r3,
             out float minX, out float maxX, out float minY, out float maxY)
@@ -238,7 +193,6 @@ namespace CasualtiesFaRtl
                 if (d > maxY) maxY = d;
             }
         }
-
         private static RectTransform FindLowestCommonAncestor(Transform a, Transform b)
         {
             if (a == null || b == null) return null;
@@ -256,7 +210,6 @@ namespace CasualtiesFaRtl
             }
             return null;
         }
-
         private static Transform FindDirectChildToward(Transform ancestor, Transform descendant)
         {
             if (ancestor == null || descendant == null || ancestor == descendant) return null;
@@ -268,7 +221,6 @@ namespace CasualtiesFaRtl
             }
             return null;
         }
-
         private static bool ContainsAll(Transform container, Transform t1, Transform t2, Transform t3)
         {
             if (container == null) return false;
@@ -277,13 +229,11 @@ namespace CasualtiesFaRtl
             if (t3 != null && t3 != container && !t3.IsChildOf(container)) return false;
             return true;
         }
-
         private static bool OverlapsHierarchy(Transform a, Transform b)
         {
             if (a == null || b == null) return false;
             return a == b || a.IsChildOf(b) || b.IsChildOf(a);
         }
-
         private static void AddUniqueTopTransform(List<Transform> list, Transform candidate)
         {
             if (candidate == null) return;
@@ -297,7 +247,6 @@ namespace CasualtiesFaRtl
             }
             list.Add(candidate);
         }
-
         private static RectTransform FindEnclosingRepImage(
             RectTransform common, Transform btnTr,
             RectTransform repBarRt, RectTransform repTextRt, RectTransform valTextRt,
@@ -306,11 +255,9 @@ namespace CasualtiesFaRtl
             float tMinX, tMaxX, tMinY, tMaxY;
             GetCombinedWorldRect(repBarRt, repTextRt, valTextRt, out tMinX, out tMaxX, out tMinY, out tMaxY);
             if (tMaxX <= tMinX) return null;
-
             float cMinX, cMaxX, cMinY, cMaxY;
             GetWorldRect(common, _tradeCornersC, out cMinX, out cMaxX, out cMinY, out cMaxY);
             float commonW = cMaxX - cMinX;
-
             RectTransform best = null;
             float bestArea = float.MaxValue;
             int count = common.childCount;
@@ -323,7 +270,6 @@ namespace CasualtiesFaRtl
                 if (g == null || g is TMP_Text || g is Text) continue;
                 RectTransform crt = ch as RectTransform;
                 if (crt == null) continue;
-
                 float rMinX, rMaxX, rMinY, rMaxY;
                 GetWorldRect(crt, _tradeCornersC, out rMinX, out rMaxX, out rMinY, out rMaxY);
                 float rw = rMaxX - rMinX;
@@ -332,7 +278,6 @@ namespace CasualtiesFaRtl
                 if (commonW > 12f && rw >= commonW * 0.98f) continue;
                 if (rMinX > tMinX + 2f || rMaxX < tMaxX - 2f || rMinY > tMinY + 2f || rMaxY < tMaxY - 2f) continue;
                 if ((rMinX + rMaxX) * 0.5f <= btnCenterX) continue;
-
                 float area = rw * rh;
                 if (area < bestArea)
                 {
@@ -342,17 +287,14 @@ namespace CasualtiesFaRtl
             }
             return best;
         }
-
         private static RectTransform PickNameBox(
             RectTransform nameTextRt, RectTransform common, RectTransform repBoxRt, RectTransform btnRt)
         {
             if (nameTextRt == null || !nameTextRt.gameObject.activeInHierarchy) return null;
             if (nameTextRt == repBoxRt || nameTextRt.IsChildOf(repBoxRt)) return null;
-
             float rMinX, rMaxX, rMinY, rMaxY;
             GetWorldRect(repBoxRt, _tradeCornersC, out rMinX, out rMaxX, out rMinY, out rMaxY);
             float repW = rMaxX - rMinX;
-
             RectTransform chosen = nameTextRt;
             Transform cur = nameTextRt.parent;
             while (cur != null && cur != common)
@@ -371,7 +313,6 @@ namespace CasualtiesFaRtl
             }
             return chosen;
         }
-
         private static void PinChildIfInside(Transform repBoxRt, Transform child)
         {
             if (child == null || child == repBoxRt || !child.IsChildOf(repBoxRt)) return;
@@ -383,35 +324,30 @@ namespace CasualtiesFaRtl
             _pinnedPos.Add(child.position);
             _pinnedScale.Add(child.localScale);
         }
-
-        private static void FixTradePanelOverlap(object playerCam)
+        private static void FixTradePanelOverlap(PlayerCamera playerCam)
         {
             try
             {
-                if (playerCam == null || _pcTradeMenuField == null) return;
-                GameObject tradeMenu = _pcTradeMenuField.GetValue(playerCam) as GameObject;
+                if (playerCam == null) return;
+                GameObject tradeMenu = playerCam.tradeMenu;
                 if (tradeMenu == null || !tradeMenu.activeInHierarchy) return;
-
-                RectTransform btnRt = GetRectTransformField(_pcHaggleBtnField, playerCam);
-                RectTransform haggleImgRt = GetRectTransformField(_pcHaggleImgField, playerCam);
+                RectTransform btnRt = ToRect(playerCam.tradeHaggleButton);
+                RectTransform haggleImgRt = ToRect(playerCam.traderHagglebutton);
                 if (btnRt == null || !btnRt.gameObject.activeInHierarchy)
                     btnRt = haggleImgRt;
                 if (btnRt == null || !btnRt.gameObject.activeInHierarchy) return;
-
-                RectTransform repBarRt = GetRectTransformField(_pcRepBarField, playerCam);
+                RectTransform repBarRt = ToRect(playerCam.traderRepBar);
                 if (repBarRt == null || !repBarRt.gameObject.activeInHierarchy) return;
-                RectTransform repTextRt = GetRectTransformField(_pcRepTextField, playerCam);
-                RectTransform valTextRt = GetRectTransformField(_pcValTextField, playerCam);
-                RectTransform threatenRt = GetRectTransformField(_pcThreatenBtnField, playerCam);
-                RectTransform sleepRt = GetRectTransformField(_pcSleepBtnField, playerCam);
-                RectTransform hugRt = GetRectTransformField(_pcHugBtnField, playerCam);
-                RectTransform playerInvRt = GetRectTransformField(_pcPlayerInvField, playerCam);
-                RectTransform traderInvRt = GetRectTransformField(_pcTraderInvField, playerCam);
-                RectTransform giveObjRt = GetRectTransformField(_pcGiveObjField, playerCam);
-
+                RectTransform repTextRt = ToRect(playerCam.traderRepText);
+                RectTransform valTextRt = ToRect(playerCam.traderValueText);
+                RectTransform threatenRt = ToRect(playerCam.tradeThreatenButton);
+                RectTransform sleepRt = ToRect(playerCam.tradeSleepButton);
+                RectTransform hugRt = ToRect(playerCam.tradeHugButton);
+                RectTransform playerInvRt = ToRect(playerCam.playerInventory);
+                RectTransform traderInvRt = ToRect(playerCam.traderInventory);
+                RectTransform giveObjRt = ToRect(playerCam.tradeGiveObject);
                 RectTransform common = FindLowestCommonAncestor(btnRt, repBarRt);
                 if (common == null) return;
-
                 float bMinX, bMaxX, bMinY, bMaxY;
                 GetWorldRect(btnRt, _tradeCornersA, out bMinX, out bMaxX, out bMinY, out bMaxY);
                 if (haggleImgRt != null && haggleImgRt != btnRt && haggleImgRt.gameObject.activeInHierarchy &&
@@ -424,11 +360,9 @@ namespace CasualtiesFaRtl
                     if (imnY < bMinY) bMinY = imnY;
                     if (imyY > bMaxY) bMaxY = imyY;
                 }
-
                 float bW = bMaxX - bMinX;
                 if (bW <= 4f) return;
                 float bCenterX = (bMinX + bMaxX) * 0.5f;
-
                 Transform btnBranch = FindDirectChildToward(common, btnRt);
                 RectTransform repBranch = FindDirectChildToward(common, repBarRt) as RectTransform;
                 RectTransform repBoxRt = null;
@@ -452,7 +386,6 @@ namespace CasualtiesFaRtl
                     }
                 }
                 if (repBoxRt == null) return;
-
                 if (repBoxRt.parent != null && repBoxRt.parent.GetComponent<HorizontalLayoutGroup>() != null)
                 {
                     if (_tradeFixLogCount < 2)
@@ -462,7 +395,6 @@ namespace CasualtiesFaRtl
                     }
                     return;
                 }
-
                 float rMinX, rMaxX, rMinY, rMaxY;
                 GetWorldRect(repBoxRt, _tradeCornersB, out rMinX, out rMaxX, out rMinY, out rMaxY);
                 float repW = rMaxX - rMinX;
@@ -470,11 +402,9 @@ namespace CasualtiesFaRtl
                 if (repW <= 4f || repH <= 4f) return;
                 if (bMaxY <= rMinY + 1f || bMinY >= rMaxY - 1f) return;
                 if (bMinX >= rMinX) return;
-
                 float gapWorld = 4f * Math.Max(0.5f, Math.Abs(repBoxRt.lossyScale.x));
                 float targetMinX = bMaxX + gapWorld;
                 if (rMinX >= targetMinX - 0.5f) return;
-
                 Canvas canvas = repBoxRt.GetComponentInParent<Canvas>();
                 Camera cam = (canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay) ? canvas.worldCamera : null;
                 float rightLimitWorld = float.MaxValue;
@@ -490,7 +420,6 @@ namespace CasualtiesFaRtl
                         rightLimitWorld = rootRt.TransformPoint(scrRightLocal).x;
                     }
                 }
-
                 if (playerInvRt != null && playerInvRt.gameObject.activeInHierarchy &&
                     !OverlapsHierarchy(repBoxRt, playerInvRt))
                 {
@@ -501,8 +430,7 @@ namespace CasualtiesFaRtl
                         rightLimitWorld = pMinX - gapWorld;
                     }
                 }
-
-                RectTransform nameTextRt = GetRectTransformField(_pcNameTextField, playerCam);
+                RectTransform nameTextRt = ToRect(playerCam.traderNameText);
                 RectTransform nameBoxRt = PickNameBox(nameTextRt, common, repBoxRt, btnRt);
                 float oldNameTopY = 0f;
                 float oldNameGapY = 0f;
@@ -513,12 +441,10 @@ namespace CasualtiesFaRtl
                     oldNameTopY = nnMaxY;
                     oldNameGapY = rMinY - nnMaxY;
                 }
-
                 _repGroup.Clear();
                 _pinnedBtns.Clear();
                 _pinnedPos.Clear();
                 _pinnedScale.Clear();
-
                 AddUniqueTopTransform(_repGroup, repBoxRt);
                 if (repBoxRt == common)
                 {
@@ -547,14 +473,11 @@ namespace CasualtiesFaRtl
                         if (playerInvRt != null && OverlapsHierarchy(ch, playerInvRt)) continue;
                         if (traderInvRt != null && OverlapsHierarchy(ch, traderInvRt)) continue;
                         if (giveObjRt != null && OverlapsHierarchy(ch, giveObjRt)) continue;
-
                         RectTransform crt = ch as RectTransform;
                         if (crt == null) continue;
-
                         bool isKnownRepMember = OverlapsHierarchy(ch, repBarRt)
                             || (repTextRt != null && OverlapsHierarchy(ch, repTextRt))
                             || (valTextRt != null && OverlapsHierarchy(ch, valTextRt));
-
                         if (!isKnownRepMember)
                         {
                             float cmnX, cmxX, cmnY, cmyY;
@@ -569,14 +492,12 @@ namespace CasualtiesFaRtl
                         AddUniqueTopTransform(_repGroup, ch);
                     }
                 }
-
                 float availW = rightLimitWorld - targetMinX;
                 float appliedScale = 1f;
                 if (availW < repW && availW >= repW * 0.60f)
                 {
                     appliedScale = Mathf.Clamp(availW / repW, 0.65f, 1f);
                 }
-
                 float oldTopY = rMaxY;
                 float anchorX = rMinX;
                 float anchorY = oldTopY;
@@ -595,7 +516,6 @@ namespace CasualtiesFaRtl
                         tr.localScale = ls;
                     }
                 }
-
                 for (int i = 0; i < _pinnedBtns.Count; i++)
                 {
                     Transform pTr = _pinnedBtns[i];
@@ -608,7 +528,6 @@ namespace CasualtiesFaRtl
                     }
                     pTr.position = _pinnedPos[i];
                 }
-
                 float nrMinX, nrMaxX, nrMinY, nrMaxY;
                 GetWorldRect(repBoxRt, _tradeCornersB, out nrMinX, out nrMaxX, out nrMinY, out nrMaxY);
                 float fixDx = targetMinX - nrMinX;
@@ -630,7 +549,6 @@ namespace CasualtiesFaRtl
                     nrMinY += fixDy;
                     nrMaxY += fixDy;
                 }
-
                 float finalRCenterX = (nrMinX + nrMaxX) * 0.5f;
                 if (nameBoxRt != null)
                 {
@@ -648,23 +566,6 @@ namespace CasualtiesFaRtl
                     np.y += ndy;
                     nameBoxRt.position = np;
                 }
-
-                if (_tradeFixLogCount < 4)
-                {
-                    _tradeFixLogCount++;
-                    StringBuilder gNames = new StringBuilder();
-                    for (int i = 0; i < _repGroup.Count; i++)
-                    {
-                        if (i > 0) gNames.Append(',');
-                        gNames.Append(_repGroup[i].name);
-                    }
-                    FaRtlPlugin.Log.LogInfo("[TRADEFIX] common='" + common.name
-                        + "' btnInRep=" + btnRt.IsChildOf(repBoxRt)
-                        + " scale=" + appliedScale.ToString("F2")
-                        + " repX=[" + rMinX.ToString("F0") + "->" + nrMinX.ToString("F0") + "]"
-                        + " group=[" + gNames + "]");
-                }
-
                 _repGroup.Clear();
                 _pinnedBtns.Clear();
                 _pinnedPos.Clear();
@@ -672,29 +573,25 @@ namespace CasualtiesFaRtl
             }
             catch { }
         }
-
         [HarmonyPatch(typeof(PlayerCamera), "UpdateTradeTexts")]
         [HarmonyPostfix]
-        public static void PlayerCameraUpdateTradeTextsPostfix(object __instance)
+        public static void PlayerCameraUpdateTradeTextsPostfix(PlayerCamera __instance)
         {
             FixTradePanelOverlap(__instance);
         }
-
         [HarmonyPatch(typeof(PlayerCamera), "ToggleTradeMenu")]
         [HarmonyPostfix]
-        public static void PlayerCameraToggleTradeMenuPostfix(object __instance)
+        public static void PlayerCameraToggleTradeMenuPostfix(PlayerCamera __instance)
         {
             FixTradePanelOverlap(__instance);
         }
-
         [HarmonyPatch(typeof(PlayerCamera), "RefreshTraderInventories")]
         [HarmonyPostfix]
-        public static void PlayerCameraRefreshTraderInventoriesPostfix(object __instance)
+        public static void PlayerCameraRefreshTraderInventoriesPostfix(PlayerCamera __instance)
         {
             FaRtl.MarginCacheVersion++;
             FixTradePanelOverlap(__instance);
         }
-
         private static bool TryGetDescBgLocalBoundsFull(
             TMP_Text desc,
             out float bgMinX, out float bgMaxX,
@@ -706,10 +603,8 @@ namespace CasualtiesFaRtl
             bgMaxY = 0f;
             if (desc == null || !object.ReferenceEquals(desc, _gdDescObj)) return false;
             if (_gdDescBgRt == null || !_gdDescBgRt.gameObject.activeInHierarchy) return false;
-
             RectTransform textRt = desc.rectTransform;
             if (textRt == null) return false;
-
             _gdDescBgRt.GetWorldCorners(_bgCorners);
             float minX = float.MaxValue;
             float maxX = float.MinValue;
@@ -724,26 +619,22 @@ namespace CasualtiesFaRtl
                 if (local.y > maxY) maxY = local.y;
             }
             if (maxX - minX <= 12f || maxY - minY <= 12f) return false;
-
             bgMinX = minX;
             bgMaxX = maxX;
             bgMinY = minY;
             bgMaxY = maxY;
             return true;
         }
-
         internal static bool TryGetDescBgLocalBounds(TMP_Text desc, out float bgMinX, out float bgMaxX)
         {
             float bgMinY, bgMaxY;
             return TryGetDescBgLocalBoundsFull(desc, out bgMinX, out bgMaxX, out bgMinY, out bgMaxY);
         }
-
         internal static void RecordDescShiftApplied(float bgMinX, float bgMaxX)
         {
             _lastShiftedBgMinX = bgMinX;
             _lastShiftedBgMaxX = bgMaxX;
         }
-
         private static void EnsureDescBgEnclosesText(TMP_Text desc)
         {
             try
@@ -751,13 +642,10 @@ namespace CasualtiesFaRtl
                 if (desc == null || !object.ReferenceEquals(desc, _gdDescObj)) return;
                 if (_gdDescBgRt == null || !desc.gameObject.activeInHierarchy || !_gdDescBgRt.gameObject.activeInHierarchy) return;
                 if (desc.rectTransform == null) return;
-
                 if (desc.transform.IsChildOf(_gdDescBgRt) &&
                     Math.Abs(desc.rectTransform.anchorMin.y - desc.rectTransform.anchorMax.y) > 0.01f)
                     return;
-
                 desc.ForceMeshUpdate(true, true);
-
                 TMP_TextInfo ti = desc.textInfo;
                 if (ti == null || ti.characterInfo == null || ti.meshInfo == null) return;
                 int charCount = Math.Min(ti.characterInfo.Length, ti.characterCount);
@@ -767,7 +655,6 @@ namespace CasualtiesFaRtl
                     charCount = Math.Min(ti.characterInfo.Length, ti.lineInfo[ti.lineCount - 1].lastCharacterIndex + 1);
                 }
                 if (charCount <= 0) return;
-
                 float minTextY = float.MaxValue;
                 float maxTextY = float.MinValue;
                 for (int k = 0; k < charCount; k++)
@@ -786,28 +673,23 @@ namespace CasualtiesFaRtl
                     }
                 }
                 if (maxTextY <= minTextY) return;
-
                 float bgMinX, bgMaxX, bgMinY, bgMaxY;
                 if (!TryGetDescBgLocalBoundsFull(desc, out bgMinX, out bgMaxX, out bgMinY, out bgMaxY)) return;
-
                 float bottomPad = 4f;
                 float neededBottomY = minTextY - bottomPad;
                 if (neededBottomY >= bgMinY - 0.5f) return;
-
                 Vector3 wOld = desc.rectTransform.TransformPoint(new Vector3(0f, bgMinY, 0f));
                 Vector3 wNew = desc.rectTransform.TransformPoint(new Vector3(0f, neededBottomY, 0f));
                 Vector3 bgLocalOld = _gdDescBgRt.InverseTransformPoint(wOld);
                 Vector3 bgLocalNew = _gdDescBgRt.InverseTransformPoint(wNew);
                 float localDeficit = Mathf.Clamp(bgLocalOld.y - bgLocalNew.y, 0f, 300f);
                 if (localDeficit <= 0.5f) return;
-
                 Vector3 savedDescWorldPos = desc.rectTransform.position;
                 if (Math.Abs(_gdDescBgRt.anchorMin.y - _gdDescBgRt.anchorMax.y) < 0.01f)
                 {
                     Vector2 sd = _gdDescBgRt.sizeDelta;
                     sd.y += localDeficit;
                     _gdDescBgRt.sizeDelta = sd;
-
                     Vector2 ap = _gdDescBgRt.anchoredPosition;
                     ap.y -= localDeficit * (1f - _gdDescBgRt.pivot.y);
                     _gdDescBgRt.anchoredPosition = ap;
@@ -818,34 +700,27 @@ namespace CasualtiesFaRtl
                     om.y -= localDeficit;
                     _gdDescBgRt.offsetMin = om;
                 }
-
                 if (desc.transform.IsChildOf(_gdDescBgRt))
                     desc.rectTransform.position = savedDescWorldPos;
-
                 desc.SetVerticesDirty();
             }
             catch { }
         }
-
         // --- TextMeshPro (all game text goes through TMP_Text.text or SetText) ---
         private static string LocalizeCalorieUnit(string value)
         {
             if (string.IsNullOrEmpty(value)) return value;
-
             int end = value.Length;
             while (end > 0 && char.IsWhiteSpace(value[end - 1]))
                 end--;
             if (end < 3 || string.Compare(value, end - 3, "cal", 0, 3, StringComparison.OrdinalIgnoreCase) != 0)
                 return value;
-
             int numberEnd = end - 3;
             while (numberEnd > 0 && char.IsWhiteSpace(value[numberEnd - 1]))
                 numberEnd--;
-
             int numberStart = 0;
             while (numberStart < numberEnd && char.IsWhiteSpace(value[numberStart]))
                 numberStart++;
-
             bool hasDigit = false;
             for (int i = numberStart; i < numberEnd; i++)
             {
@@ -856,11 +731,9 @@ namespace CasualtiesFaRtl
                     return value;
             }
             if (!hasDigit) return value;
-
             string number = value.Substring(numberStart, numberEnd - numberStart);
             return value.Substring(0, numberStart) + number + "\u00A0\u06A9\u0627\u0644\u0631\u06CC" + value.Substring(end);
         }
-
         private static void AlignCalorieValueRight(TMP_Text text)
         {
             if (text == null) return;
@@ -870,30 +743,32 @@ namespace CasualtiesFaRtl
             if (text.alignment != target)
                 text.alignment = target;
         }
-
-        [HarmonyPatch(typeof(TMP_Text), "text", MethodType.Setter)]
-        [HarmonyPrefix]
-        public static void TmpSetTextPrefix(TMP_Text __instance, ref string value)
+        private static string PrepareIncomingText(TMP_Text instance, string value)
         {
             string localized = LocalizeCalorieUnit(value);
             if (!string.Equals(value, localized, StringComparison.Ordinal))
             {
                 value = localized;
-                AlignCalorieValueRight(__instance);
+                AlignCalorieValueRight(instance);
             }
             bool fromTooltip = InHandleTooltip && HandleTooltipFrame == Time.frameCount;
-            if (!fromTooltip && __instance != null)
-                MouseTooltipNames.Remove(__instance);
-            if (fromTooltip && __instance != null && IsTooltipDescObj(__instance) && FaRtl.ContainsArabic(value))
+            if (!fromTooltip && instance != null)
+                MouseTooltipNames.Remove(instance);
+            if (fromTooltip && instance != null && IsTooltipDescObj(instance) && FaRtl.ContainsArabic(value))
             {
-                MouseTooltipNames.Remove(__instance);
-                if (!__instance.enableWordWrapping) __instance.enableWordWrapping = true;
-                if (__instance.alignment != TextAlignmentOptions.TopRight)
-                    __instance.alignment = TextAlignmentOptions.TopRight;
+                MouseTooltipNames.Remove(instance);
+                if (!instance.enableWordWrapping) instance.enableWordWrapping = true;
+                if (instance.alignment != TextAlignmentOptions.TopRight)
+                    instance.alignment = TextAlignmentOptions.TopRight;
             }
-            value = FaRtl.ShapeFor(__instance, value);
+            return FaRtl.ShapeFor(instance, value);
         }
-
+        [HarmonyPatch(typeof(TMP_Text), "text", MethodType.Setter)]
+        [HarmonyPrefix]
+        public static void TmpSetTextPrefix(TMP_Text __instance, ref string value)
+        {
+            value = PrepareIncomingText(__instance, value);
+        }
         [HarmonyPatch(typeof(TMP_Text), "text", MethodType.Setter)]
         [HarmonyPostfix]
         public static void TmpSetTextPostfix(TMP_Text __instance, string value)
@@ -902,35 +777,16 @@ namespace CasualtiesFaRtl
             if (!FaRtl.HasState(__instance) && !FaRtl.ContainsRtl(value)) return;
             FlipAlignment(__instance);
         }
-
         public static void TmpSetTextMethodPrefix(TMP_Text __instance, ref string sourceText)
         {
-            string localized = LocalizeCalorieUnit(sourceText);
-            if (!string.Equals(sourceText, localized, StringComparison.Ordinal))
-            {
-                sourceText = localized;
-                AlignCalorieValueRight(__instance);
-            }
-            bool fromTooltip = InHandleTooltip && HandleTooltipFrame == Time.frameCount;
-            if (!fromTooltip && __instance != null)
-                MouseTooltipNames.Remove(__instance);
-            if (fromTooltip && __instance != null && IsTooltipDescObj(__instance) && FaRtl.ContainsArabic(sourceText))
-            {
-                MouseTooltipNames.Remove(__instance);
-                if (!__instance.enableWordWrapping) __instance.enableWordWrapping = true;
-                if (__instance.alignment != TextAlignmentOptions.TopRight)
-                    __instance.alignment = TextAlignmentOptions.TopRight;
-            }
-            sourceText = FaRtl.ShapeFor(__instance, sourceText);
+            sourceText = PrepareIncomingText(__instance, sourceText);
         }
-
         public static void TmpSetTextMethodPostfix(TMP_Text __instance, string sourceText)
         {
             if (__instance == null) return;
             if (!FaRtl.HasState(__instance) && !FaRtl.ContainsRtl(sourceText)) return;
             FlipAlignment(__instance);
         }
-
         [HarmonyPatch(typeof(TMP_Text), "alignment", MethodType.Setter)]
         [HarmonyPrefix]
         public static void TmpSetAlignmentPrefix(TMP_Text __instance, ref TextAlignmentOptions value)
@@ -946,19 +802,16 @@ namespace CasualtiesFaRtl
                 value = FaRtl.FlipAlignmentOption(value);
             }
         }
-
         // --- Safe pre-parse wrap hooks (run BEFORE ParseInputText and SetArraySizes) ---
         public static void UguiRebuildPrefix(TMP_Text __instance, CanvasUpdate update)
         {
             if (update == CanvasUpdate.PreRender)
                 FaRtl.PreWrapBeforeRebuild(__instance);
         }
-
         public static void WorldPreRenderObjectPrefix(TMP_Text __instance)
         {
             FaRtl.PreWrapBeforeRebuild(__instance);
         }
-
         // --- GenerateTextMesh Prefix: alignment + fontScale + cached margin ---
         [HarmonyPatch(typeof(TextMeshProUGUI), "GenerateTextMesh")]
         [HarmonyPrefix]
@@ -966,14 +819,12 @@ namespace CasualtiesFaRtl
         {
             FaRtl.PrepareForGenerate(__instance);
         }
-
         [HarmonyPatch(typeof(TextMeshPro), "GenerateTextMesh")]
         [HarmonyPrefix]
         public static void WorldGeneratePrefix(TMP_Text __instance)
         {
             FaRtl.PrepareForGenerate(__instance);
         }
-
         // --- wrap-order, typewriter & hover box vertex alignment ---
         [HarmonyPatch(typeof(TextMeshProUGUI), "GenerateTextMesh")]
         [HarmonyPostfix]
@@ -981,69 +832,53 @@ namespace CasualtiesFaRtl
         {
             FaRtl.FixWrappedLineOrder(__instance);
         }
-
         [HarmonyPatch(typeof(TextMeshPro), "GenerateTextMesh")]
         [HarmonyPostfix]
         public static void WorldGeneratePostfix(TMP_Text __instance)
         {
             FaRtl.FixWrappedLineOrder(__instance);
         }
-
         [HarmonyPatch(typeof(TMP_Text), "maxVisibleCharacters", MethodType.Setter)]
         [HarmonyPrefix]
         public static void TmpMaxVisiblePrefix(TMP_Text __instance, ref int value)
         {
             FaRtl.NoteTypewriter(__instance, ref value);
         }
-
         [HarmonyPatch(typeof(GlobalDark), "HandleTooltip")]
         [HarmonyPrefix]
-        public static void GlobalDarkTooltipPrefix(object __instance)
+        public static void GlobalDarkTooltipPrefix(GlobalDark __instance)
         {
             InHandleTooltip = true;
             HandleTooltipFrame = Time.frameCount;
-            try
+            if (__instance == null) return;
+            TMP_Text name = __instance.tooltipNameObj;
+            TMP_Text desc = __instance.tooltipDescObj;
+            if (name != null)
             {
-                if (_gdNameField == null) _gdNameField = AccessTools.Field(typeof(GlobalDark), "tooltipNameObj");
-                if (_gdDescField == null) _gdDescField = AccessTools.Field(typeof(GlobalDark), "tooltipDescObj");
-
-                TMP_Text name = _gdNameField != null ? _gdNameField.GetValue(__instance) as TMP_Text : null;
-                TMP_Text desc = _gdDescField != null ? _gdDescField.GetValue(__instance) as TMP_Text : null;
-
-                if (name != null)
-                {
-                    _gdNameObj = name;
-                    MouseTooltipNames.Add(name);
-                }
-
-                if (desc != null)
-                {
-                    _gdDescObj = desc;
-                    if (!_origDescWrapCaptured)
-                    {
-                        _origDescWrapCaptured = true;
-                        _origDescWrapValue = desc.enableWordWrapping;
-                    }
-                    MouseTooltipNames.Remove(desc);
-                }
+                _gdNameObj = name;
+                MouseTooltipNames.Add(name);
             }
-            catch { }
+            if (desc != null)
+            {
+                _gdDescObj = desc;
+                if (!_origDescWrapCaptured)
+                {
+                    _origDescWrapCaptured = true;
+                    _origDescWrapValue = desc.enableWordWrapping;
+                }
+                MouseTooltipNames.Remove(desc);
+            }
         }
-
         [HarmonyPatch(typeof(GlobalDark), "HandleTooltip")]
         [HarmonyPostfix]
-        public static void GlobalDarkTooltipPostfix(object __instance)
+        public static void GlobalDarkTooltipPostfix(GlobalDark __instance)
         {
             try
             {
-                if (_gdNameField == null) _gdNameField = AccessTools.Field(typeof(GlobalDark), "tooltipNameObj");
-                if (_gdDescField == null) _gdDescField = AccessTools.Field(typeof(GlobalDark), "tooltipDescObj");
-
-                TMP_Text name = _gdNameField != null ? _gdNameField.GetValue(__instance) as TMP_Text : null;
-                TMP_Text desc = _gdDescField != null ? _gdDescField.GetValue(__instance) as TMP_Text : null;
-                object descBgRaw = _gdDescriptionBackgroundField != null ? _gdDescriptionBackgroundField.GetValue(__instance) : null;
-                _gdDescBgRt = AsRectTransform(descBgRaw);
-
+                if (__instance == null) return;
+                TMP_Text name = __instance.tooltipNameObj;
+                TMP_Text desc = __instance.tooltipDescObj;
+                _gdDescBgRt = __instance.hoverDescriptionBackground;
                 if (name != null)
                 {
                     _gdNameObj = name;
@@ -1054,7 +889,6 @@ namespace CasualtiesFaRtl
                     if (name.alignment != TextAlignmentOptions.TopLeft)
                         name.alignment = TextAlignmentOptions.TopLeft;
                 }
-
                 if (desc != null)
                 {
                     _gdDescObj = desc;
@@ -1080,11 +914,9 @@ namespace CasualtiesFaRtl
                         if (!desc.enableWordWrapping) desc.enableWordWrapping = true;
                         if (desc.alignment != TextAlignmentOptions.TopRight)
                             desc.alignment = TextAlignmentOptions.TopRight;
-
                         float descW = desc.rectTransform != null ? desc.rectTransform.rect.width : -1f;
                         float bgMinX, bgMaxX, bgMinY, bgMaxY;
                         bool hasBg = TryGetDescBgLocalBoundsFull(desc, out bgMinX, out bgMaxX, out bgMinY, out bgMaxY);
-
                         bool changed = !object.ReferenceEquals(desc, _lastTooltipDescRef)
                             || !string.Equals(descText, _lastTooltipDescText, StringComparison.Ordinal)
                             || float.IsNaN(_lastTooltipDescW)
@@ -1094,9 +926,7 @@ namespace CasualtiesFaRtl
                                        || Math.Abs(bgMaxX - _lastTooltipBgMaxX) > 0.5f
                                        || Math.Abs(bgMinY - _lastTooltipBgMinY) > 0.5f
                                        || Math.Abs(bgMaxY - _lastTooltipBgMaxY) > 0.5f));
-
                         if (!changed) return;
-
                         FaRtl.PreWrapBeforeRebuild(desc);
                         if (desc.rectTransform != null)
                             LayoutRebuilder.ForceRebuildLayoutImmediate(desc.rectTransform);
@@ -1104,7 +934,6 @@ namespace CasualtiesFaRtl
                         desc.SetLayoutDirty();
                         desc.SetVerticesDirty();
                         EnsureDescBgEnclosesText(desc);
-
                         hasBg = TryGetDescBgLocalBoundsFull(desc, out bgMinX, out bgMaxX, out bgMinY, out bgMaxY);
                         if (hasBg)
                         {
@@ -1120,7 +949,6 @@ namespace CasualtiesFaRtl
                             _lastShiftedBgMinX = float.NaN;
                             _lastShiftedBgMaxX = float.NaN;
                         }
-
                         _lastTooltipDescRef = desc;
                         _lastTooltipDescText = desc.text;
                         _lastTooltipDescW = desc.rectTransform != null ? desc.rectTransform.rect.width : -1f;
@@ -1138,7 +966,6 @@ namespace CasualtiesFaRtl
                 InHandleTooltip = false;
             }
         }
-
         private static void FlipAlignment(TMP_Text t)
         {
             try
@@ -1156,7 +983,6 @@ namespace CasualtiesFaRtl
             }
             catch { }
         }
-
         // --- Legacy UnityEngine.UI.Text ---
         [HarmonyPatch(typeof(Text), "text", MethodType.Setter)]
         [HarmonyPrefix]
@@ -1164,7 +990,6 @@ namespace CasualtiesFaRtl
         {
             value = FaRtl.Shape(value);
         }
-
         [HarmonyPatch(typeof(Text), "text", MethodType.Setter)]
         [HarmonyPostfix]
         public static void UiTextSetTextPostfix(Text __instance, string value)
@@ -1179,7 +1004,6 @@ namespace CasualtiesFaRtl
             catch { }
         }
     }
-
     internal static class FaRtl
     {
         private static readonly char[] LineSplit = { '\n' };
@@ -1190,7 +1014,7 @@ namespace CasualtiesFaRtl
         private static readonly Vector3[] _sibCorners = new Vector3[4];
         private static readonly List<Graphic> _tmpGraphics = new List<Graphic>(8);
         internal static int MarginCacheVersion = 0;
-
+        // Reflection is used only for non-public TMP_Text internal fields/methods.
         private static FieldInfo FindTmpField(string name)
         {
             try
@@ -1202,7 +1026,6 @@ namespace CasualtiesFaRtl
                 return null;
             }
         }
-
         private static MethodInfo FindTmpMethod(string name)
         {
             try
@@ -1214,7 +1037,6 @@ namespace CasualtiesFaRtl
                 return null;
             }
         }
-
         private static object ResolveInputSourceTextString(FieldInfo f)
         {
             if (f == null || !f.FieldType.IsEnum) return null;
@@ -1230,7 +1052,6 @@ namespace CasualtiesFaRtl
             catch { }
             return null;
         }
-
         private static readonly FieldInfo _fText = FindTmpField("m_text");
         internal static readonly FieldInfo _fHorizAlign = FindTmpField("m_HorizontalAlignment");
         private static readonly FieldInfo _fTextAlign = FindTmpField("m_textAlignment");
@@ -1248,13 +1069,11 @@ namespace CasualtiesFaRtl
         private static readonly FieldInfo _fPrefHeightDirty = FindTmpField("m_isPreferredHeightDirty");
         private static readonly FieldInfo _fIsAutoSizeSet = FindTmpField("m_IsAutoSizePointSizeSet");
         private static readonly object _inputSourceTextStringVal = ResolveInputSourceTextString(_fInputSource);
-
         internal static bool HasState(TMP_Text t)
         {
             State st;
             return t != null && _states.TryGetValue(t, out st);
         }
-
         public static bool ContainsArabic(string s)
         {
             if (string.IsNullOrEmpty(s)) return false;
@@ -1267,12 +1086,10 @@ namespace CasualtiesFaRtl
             }
             return false;
         }
-
         public static bool ContainsRtl(string s)
         {
             return ContainsArabic(s) || HasPresentationForms(s);
         }
-
         public static TextAlignmentOptions FlipAlignmentOption(TextAlignmentOptions a)
         {
             int raw = (int)a;
@@ -1288,23 +1105,19 @@ namespace CasualtiesFaRtl
             }
             return a;
         }
-
         private static float WrapWidthTolerance(float w)
         {
             return w < 48f ? Math.Max(0.05f, w * 0.02f) : 2f;
         }
-
         public static string Shape(string s)
         {
             int[] starts;
             return ShapeCore(s, out starts);
         }
-
         public static string ShapeFor(TMP_Text target, string s)
         {
             State existing = null;
             bool hadState = target != null && _states.TryGetValue(target, out existing);
-
             if (hadState && existing.RawSource == s && existing.Visual != null)
             {
                 ApplyFontScale(target, existing, 1.0f);
@@ -1329,7 +1142,6 @@ namespace CasualtiesFaRtl
                 }
                 return existing.Visual;
             }
-
             string logicalNorm = FixCompoundOrder(s);
             float origSize = -1f;
             float origMax = -1f;
@@ -1346,7 +1158,6 @@ namespace CasualtiesFaRtl
                 {
                     origSize = target.fontSize;
                 }
-
                 if (hadState && existing.OriginalFontSizeMax > 0f)
                 {
                     if (existing.AppliedFontSizeMax > 0f && Math.Abs(target.fontSizeMax - existing.AppliedFontSizeMax) > 0.1f)
@@ -1359,7 +1170,6 @@ namespace CasualtiesFaRtl
                     origMax = target.fontSizeMax;
                 }
             }
-
             if (string.IsNullOrEmpty(logicalNorm) || (!ContainsArabic(logicalNorm) && !HasPresentationForms(logicalNorm)))
             {
                 if (hadState && target != null && existing.OriginalFontSize > 0f)
@@ -1371,7 +1181,6 @@ namespace CasualtiesFaRtl
                 if (target != null) _states.Remove(target);
                 return logicalNorm;
             }
-
             bool isInputField = hadState ? existing.IsInputField : CheckIsInputField(target);
             State st = null;
             if (target != null)
@@ -1389,7 +1198,6 @@ namespace CasualtiesFaRtl
                 };
                 ApplyFontScale(target, st, 1.0f);
             }
-
             int[] paraStarts;
             float wrapW = -1f;
             string visual;
@@ -1398,7 +1206,6 @@ namespace CasualtiesFaRtl
             {
                 wrapW = GetWrapWidthIfEligible(target);
             }
-
             if (wrapW > 0f && !HasPresentationForms(logicalNorm))
             {
                 visual = ShapeCoreWrapped(target, logicalNorm, wrapW, out paraStarts);
@@ -1408,7 +1215,6 @@ namespace CasualtiesFaRtl
                 wrapW = -1f;
                 visual = ShapeCore(logicalNorm, out paraStarts);
             }
-
             if (visual == s && !HasPresentationForms(s))
             {
                 if (hadState && target != null && existing.OriginalFontSize > 0f)
@@ -1420,7 +1226,6 @@ namespace CasualtiesFaRtl
                 if (target != null) _states.Remove(target);
                 return visual;
             }
-
             if (target != null && st != null)
             {
                 st.Visual = visual;
@@ -1430,16 +1235,13 @@ namespace CasualtiesFaRtl
                 _states.Remove(target);
                 _states.Add(target, st);
             }
-
             return visual;
         }
-
         private static bool CheckIsInputField(TMP_Text target)
         {
             try { return target != null && target.GetComponentInParent<TMP_InputField>() != null; }
             catch { return false; }
         }
-
         private static float GetWrapWidthIfEligible(TMP_Text t)
         {
             if (t == null || !t.enableWordWrapping || !t.isActiveAndEnabled || t.font == null) return -1f;
@@ -1459,7 +1261,6 @@ namespace CasualtiesFaRtl
             catch { }
             return availW;
         }
-
         private static void ApplyFontScale(TMP_Text target, State st, float scale)
         {
             if (target == null || st == null || st.OriginalFontSize <= 0f) return;
@@ -1467,7 +1268,6 @@ namespace CasualtiesFaRtl
             st.AppliedFontSize = scaledSize;
             if (Math.Abs(target.fontSize - scaledSize) > 0.01f)
                 target.fontSize = scaledSize;
-
             if (target.enableAutoSizing && st.OriginalFontSizeMax > 0f)
             {
                 float scaledMax = st.OriginalFontSizeMax * scale;
@@ -1476,7 +1276,6 @@ namespace CasualtiesFaRtl
                     target.fontSizeMax = scaledMax;
             }
         }
-
         private static void SetFontScaleDirect(TMP_Text target, State st, float scale)
         {
             if (target == null || st == null || st.OriginalFontSize <= 0f) return;
@@ -1507,7 +1306,6 @@ namespace CasualtiesFaRtl
                 }
             }
         }
-
         private static void SetRawTextDirect(TMP_Text target, string visual)
         {
             if (target == null) return;
@@ -1521,7 +1319,6 @@ namespace CasualtiesFaRtl
                 target.text = visual;
             }
         }
-
         private static void MarkNeedsReparse(TMP_Text target)
         {
             if (target == null) return;
@@ -1531,7 +1328,6 @@ namespace CasualtiesFaRtl
             if (_fPrefWidthDirty != null) _fPrefWidthDirty.SetValue(target, true);
             if (_fPrefHeightDirty != null) _fPrefHeightDirty.SetValue(target, true);
         }
-
         private static void SetMarginDirect(TMP_Text target, Vector4 margin)
         {
             if (target == null || (target.margin - margin).sqrMagnitude <= 0.25f) return;
@@ -1557,14 +1353,12 @@ namespace CasualtiesFaRtl
                 target.margin = margin;
             }
         }
-
         private static void ApplyAlignmentDirect(TMP_Text t, bool isKnownCursorHint)
         {
             if (t == null) return;
             TextAlignmentOptions targetAlign = isKnownCursorHint
                 ? TextAlignmentOptions.TopLeft
                 : FlipAlignmentOption(t.alignment);
-
             if (targetAlign != t.alignment)
             {
                 if (_fTextAlign != null)
@@ -1605,7 +1399,6 @@ namespace CasualtiesFaRtl
                 catch { }
             }
         }
-
         private static string ShapeSingleLine(string logicalLine)
         {
             string clean = logicalLine;
@@ -1621,7 +1414,6 @@ namespace CasualtiesFaRtl
             }
             return processed;
         }
-
         private static string ShapeCore(string s, out int[] paraStarts)
         {
             paraStarts = null;
@@ -1632,17 +1424,14 @@ namespace CasualtiesFaRtl
                 return s;
             }
             if (!ContainsArabic(s)) return s;
-
             if (s.IndexOf('\r') >= 0) s = s.Replace("\r", "");
             s = BlankLineRuns.Replace(s, "\n");
             s = TrimTrailingEmptyLinesRaw(s);
             s = NormalizeMultilineTags(s);
-
             string[] lines = s.Split(LineSplit);
             int activeCount = lines.Length;
             while (activeCount > 1 && IsVisuallyEmptyLine(lines[activeCount - 1]))
                 activeCount--;
-
             paraStarts = new int[activeCount];
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < activeCount; i++)
@@ -1653,41 +1442,34 @@ namespace CasualtiesFaRtl
             }
             return sb.ToString();
         }
-
         private static string ShapeCoreWrapped(TMP_Text target, string logicalNorm, float availW, out int[] paraStarts)
         {
             paraStarts = null;
             if (string.IsNullOrEmpty(logicalNorm)) return logicalNorm;
             if (HasPresentationForms(logicalNorm) || !ContainsArabic(logicalNorm))
                 return ShapeCore(logicalNorm, out paraStarts);
-
             string s = logicalNorm;
             if (s.IndexOf('\r') >= 0) s = s.Replace("\r", "");
             s = BlankLineRuns.Replace(s, "\n");
             s = TrimTrailingEmptyLinesRaw(s);
             s = NormalizeMultilineTags(s);
-
             string[] origLines = s.Split(LineSplit);
             int activeCount = origLines.Length;
             while (activeCount > 1 && IsVisuallyEmptyLine(origLines[activeCount - 1]))
                 activeCount--;
-
             float maxLineW = availW > 54f ? Math.Min(availW - 4f, availW * 0.985f) : (availW * 0.98f);
             List<string> wrappedLogicalLines = new List<string>(activeCount + 4);
             for (int i = 0; i < activeCount; i++)
             {
                 WrapLogicalParagraph(target, origLines[i], maxLineW, wrappedLogicalLines);
             }
-
             if (wrappedLogicalLines.Count == 0)
                 return ShapeCore(logicalNorm, out paraStarts);
-
             string balanced = NormalizeMultilineTags(string.Join("\n", wrappedLogicalLines.ToArray()));
             string[] finalLines = balanced.Split(LineSplit);
             int finalCount = finalLines.Length;
             while (finalCount > 1 && IsVisuallyEmptyLine(finalLines[finalCount - 1]))
                 finalCount--;
-
             paraStarts = new int[finalCount];
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < finalCount; i++)
@@ -1698,7 +1480,6 @@ namespace CasualtiesFaRtl
             }
             return sb.ToString();
         }
-
         private static void WrapLogicalParagraph(TMP_Text target, string para, float maxLineW, List<string> outLines)
         {
             if (string.IsNullOrEmpty(para))
@@ -1711,7 +1492,6 @@ namespace CasualtiesFaRtl
                 outLines.Add(para);
                 return;
             }
-
             string clean = para;
             if (clean.IndexOfAny(PunctChars) >= 0)
                 clean = SpaceBeforePunct.Replace(clean, "$1");
@@ -1721,13 +1501,11 @@ namespace CasualtiesFaRtl
                 outLines.Add("");
                 return;
             }
-
             if (MeasureLineWidth(target, clean) <= maxLineW)
             {
                 outLines.Add(clean);
                 return;
             }
-
             int start = 0;
             int safety = 0;
             string prefixTags = "";
@@ -1736,14 +1514,12 @@ namespace CasualtiesFaRtl
                 while (start < clean.Length && (clean[start] == ' ' || clean[start] == '\t'))
                     start++;
                 if (start >= clean.Length) break;
-
                 string rem = clean.Substring(start);
                 if (MeasureLineWidth(target, prefixTags + rem) <= maxLineW)
                 {
                     outLines.Add(rem);
                     break;
                 }
-
                 List<int> breaks = CollectBreakIndices(clean, start);
                 int cutPos = -1;
                 if (breaks.Count > 0)
@@ -1765,7 +1541,6 @@ namespace CasualtiesFaRtl
                         }
                     }
                 }
-
                 if (cutPos > start)
                 {
                     string chunk = clean.Substring(start, cutPos - start).TrimEnd(' ', '\t');
@@ -1785,7 +1560,6 @@ namespace CasualtiesFaRtl
                 }
             }
         }
-
         private static float MeasureLineWidth(TMP_Text target, string logicalLine)
         {
             string shaped = ShapeSingleLine(logicalLine);
@@ -1793,7 +1567,6 @@ namespace CasualtiesFaRtl
             Vector2 pref = target.GetPreferredValues(shaped, 100000f, 100000f);
             return pref.x;
         }
-
         private static List<int> CollectBreakIndices(string s, int start)
         {
             List<int> breaks = new List<int>();
@@ -1816,7 +1589,6 @@ namespace CasualtiesFaRtl
                         continue;
                     }
                 }
-
                 if (c == '(')
                 {
                     int rp = s.IndexOf(')', i + 1);
@@ -1831,7 +1603,6 @@ namespace CasualtiesFaRtl
                         }
                     }
                 }
-
                 if (c == ' ' || c == '\t')
                 {
                     int nextVis = i + 1;
@@ -1844,13 +1615,11 @@ namespace CasualtiesFaRtl
                     i = nextVis;
                     continue;
                 }
-
                 seenVisibleText = true;
                 i++;
             }
             return breaks;
         }
-
         private static bool IsStandalonePunct(char c)
         {
             switch (c)
@@ -1862,7 +1631,6 @@ namespace CasualtiesFaRtl
                     return false;
             }
         }
-
         private static int FindSafeCharCut(TMP_Text target, string prefixTags, string s, int start, int end, float maxLineW)
         {
             int lo = start + 1;
@@ -1880,7 +1648,6 @@ namespace CasualtiesFaRtl
                     lo = mid + 1;
                     continue;
                 }
-
                 string cand = s.Substring(start, safeMid - start);
                 if (MeasureLineWidth(target, prefixTags + cand) <= maxLineW)
                 {
@@ -1894,12 +1661,10 @@ namespace CasualtiesFaRtl
             }
             return best;
         }
-
         private static string TrackActiveOpenTags(string currentPrefix, string chunk)
         {
             string combined = string.IsNullOrEmpty(currentPrefix) ? chunk : (currentPrefix + chunk);
             if (combined.IndexOf('<') < 0) return "";
-
             List<OpenTagEntry> open = new List<OpenTagEntry>();
             string activeAlpha = null;
             MatchCollection matches = TagRegex.Matches(combined);
@@ -1940,18 +1705,15 @@ namespace CasualtiesFaRtl
                     open.Add(new OpenTagEntry { Name = name, OpenTag = tag });
                 }
             }
-
             if (open.Count == 0 && activeAlpha == null) return "";
             StringBuilder sb = new StringBuilder();
             for (int k = 0; k < open.Count; k++) sb.Append(open[k].OpenTag);
             if (activeAlpha != null) sb.Append(activeAlpha);
             return sb.ToString();
         }
-
         private static readonly Regex TrailingBrRegex = new Regex(
             "(?:<br\\s*/?>|[ \\t\\n])+$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
         private static string TrimTrailingEmptyLinesRaw(string s)
         {
             if (string.IsNullOrEmpty(s)) return s;
@@ -1960,7 +1722,6 @@ namespace CasualtiesFaRtl
                 s = TrailingBrRegex.Replace(s, "").TrimEnd(' ', '\t', '\n');
             return s;
         }
-
         private static bool IsVisuallyEmptyLine(string line)
         {
             if (string.IsNullOrEmpty(line)) return true;
@@ -1968,9 +1729,7 @@ namespace CasualtiesFaRtl
             string stripped = TagRegex.Replace(line, "");
             return string.IsNullOrEmpty(stripped.Trim());
         }
-
         // --- Compound English [Adjective] [Noun] concatenation -> Persian [Noun] [Adjective] ---
-
         private static readonly Regex LayerCompoundRegex = new Regex(
             "((?:<[^<>\\n]+>)*)" +
             "(" +
@@ -2012,7 +1771,6 @@ namespace CasualtiesFaRtl
             ")" +
             "((?:</[^<>\\n]+>)*)",
             RegexOptions.Compiled);
-
         private static readonly Regex WetPrefixRegex = new Regex(
             "^((?:<(?:sprite|pos|space)[^<>\\n]*>|[ \\t])*)" +
             "((?:<(?:color|b|i|size|alpha|mark|#)[^<>\\n]*>)*)" +
@@ -2020,15 +1778,12 @@ namespace CasualtiesFaRtl
             "((?:</(?:color|b|i|size|alpha|mark)[^<>\\n]*>)*)" +
             "[ \\t]+(.+?)$",
             RegexOptions.Compiled);
-
         private static readonly Regex WetTrailingSuffixRegex = new Regex(
             "(?:(?:<[^<>\\n]+>|\\s)*(?:\\((?!\\s*E-PDA\\s*\\))[^()\\n]+\\)|\\[[^\\[\\]\\n]+\\]))+(?:<[^<>\\n]+>|\\s)*$",
             RegexOptions.Compiled);
-
         private static readonly Regex TrailingCloseTagsRegex = new Regex(
             "(?:</(?:color|b|i|size|alpha|mark)[^<>\\n]*>)+\\s*$",
             RegexOptions.Compiled);
-
         private static readonly string[] WetNotItemPrefixes =
         {
             "\u0634\u062F\u0645",         // شدم
@@ -2045,11 +1800,9 @@ namespace CasualtiesFaRtl
             "!",
             "."
         };
-
         private static string FixCompoundOrder(string s)
         {
             if (string.IsNullOrEmpty(s) || !ContainsArabic(s) || HasPresentationForms(s)) return s;
-
             string cur = LayerCompoundRegex.Replace(s, delegate(Match m)
             {
                 string mOpen = m.Groups[1].Value;
@@ -2059,15 +1812,12 @@ namespace CasualtiesFaRtl
                 string tOpen = m.Groups[5].Value;
                 string title = m.Groups[6].Value;
                 string tClose = m.Groups[7].Value;
-
                 if (mOpen.Length > 0 && mClose.Length == 0 && tClose.Length > 0)
                     return mOpen + title + space + mod + tClose;
                 if (mOpen.Length > 0 && mClose.Length == 0)
                     return mOpen + title + space + mod;
-
                 return tOpen + title + tClose + space + mOpen + mod + mClose;
             });
-
             if (cur.IndexOf("\u062E\u06CC\u0633", StringComparison.Ordinal) >= 0 ||
                 cur.IndexOf("\u062E\u064A\u0633", StringComparison.Ordinal) >= 0)
             {
@@ -2084,30 +1834,24 @@ namespace CasualtiesFaRtl
                 }
                 if (changed) cur = string.Join("\n", lines);
             }
-
             return cur;
         }
-
         private static string FixWetPrefixOnLine(string line)
         {
             if (string.IsNullOrEmpty(line)) return line;
             Match m = WetPrefixRegex.Match(line);
             if (!m.Success) return line;
-
             string leadSprites = m.Groups[1].Value;
             string wetOpen = m.Groups[2].Value;
             string wetClose = m.Groups[3].Value;
             string rest = m.Groups[4].Value;
-
             string plainRest = TagRegex.Replace(rest, "").TrimStart();
             if (string.IsNullOrEmpty(plainRest)) return line;
-
             for (int i = 0; i < WetNotItemPrefixes.Length; i++)
             {
                 if (plainRest.StartsWith(WetNotItemPrefixes[i], StringComparison.Ordinal))
                     return line;
             }
-
             string outerPrefix = "";
             string wetUnit;
             if (wetOpen.Length > 0 && wetClose.Length == 0)
@@ -2119,7 +1863,6 @@ namespace CasualtiesFaRtl
             {
                 wetUnit = wetOpen + "\u062E\u06CC\u0633" + wetClose;
             }
-
             string itemBody = rest;
             string trailingSuffix = "";
             Match sm = WetTrailingSuffixRegex.Match(rest);
@@ -2140,47 +1883,36 @@ namespace CasualtiesFaRtl
                     trailingSuffix = cm.Value;
                 }
             }
-
             if (string.IsNullOrEmpty(itemBody)) return line;
-
             return leadSprites + outerPrefix + itemBody + " " + wetUnit + trailingSuffix;
         }
-
         private struct OpenTagEntry
         {
             public string Name;
             public string OpenTag;
         }
-
         private static bool IsOpaqueAlphaTag(string tag)
         {
             if (string.IsNullOrEmpty(tag)) return false;
             return tag.IndexOf("#FF", StringComparison.OrdinalIgnoreCase) >= 0 &&
                    tag.IndexOf("#FF", StringComparison.OrdinalIgnoreCase) >= tag.Length - 6;
         }
-
         private static string NormalizeMultilineTags(string s)
         {
             if (s.IndexOf('\n') < 0 || s.IndexOf('<') < 0) return s;
-
             string[] lines = s.Split(LineSplit);
             List<OpenTagEntry> open = new List<OpenTagEntry>();
             string activeAlpha = null;
             StringBuilder result = new StringBuilder(s.Length + 32);
-
             for (int i = 0; i < lines.Length; i++)
             {
                 if (i > 0) result.Append('\n');
-
                 string line = lines[i];
                 for (int k = 0; k < open.Count; k++)
                     result.Append(open[k].OpenTag);
-
                 if (activeAlpha != null && !line.TrimStart().StartsWith("<alpha", StringComparison.OrdinalIgnoreCase))
                     result.Append(activeAlpha);
-
                 result.Append(line);
-
                 MatchCollection matches = TagRegex.Matches(line);
                 for (int mIdx = 0; mIdx < matches.Count; mIdx++)
                 {
@@ -2193,7 +1925,6 @@ namespace CasualtiesFaRtl
                         activeAlpha = IsOpaqueAlphaTag(tag) ? null : tag;
                         continue;
                     }
-
                     if (tag.Length > 1 && tag[1] == '/')
                     {
                         for (int k = open.Count - 1; k >= 0; k--)
@@ -2221,16 +1952,12 @@ namespace CasualtiesFaRtl
                         open.Add(new OpenTagEntry { Name = name, OpenTag = tag });
                     }
                 }
-
                 for (int k = open.Count - 1; k >= 0; k--)
                     result.Append("</").Append(open[k].Name).Append('>');
             }
-
             return result.ToString();
         }
-
         private static readonly Regex BlankLineRuns = new Regex("\\n[ \\t]*\\n+", RegexOptions.Compiled);
-
         private static int[] GetParagraphStarts(string s)
         {
             string[] lines = s.Split(LineSplit);
@@ -2243,12 +1970,9 @@ namespace CasualtiesFaRtl
             }
             return starts;
         }
-
         private static readonly Regex SpaceBeforePunct = new Regex("\\s+([.!?,;:\u061F\u060C\u061B\u2026]+)", RegexOptions.Compiled);
         private static readonly Regex LeadPunctSpace = new Regex("^([.!?,;:\u061F\u060C\u061B\u2026]+)[ \\t]+", RegexOptions.Compiled);
-
         // ---------- wrapped line-order, hover box vertex fit, sibling arrow margin & typewriter ----------
-
         private sealed class State
         {
             public string RawSource;
@@ -2277,18 +2001,15 @@ namespace CasualtiesFaRtl
             public int CachedMarginFrame = -1;
             public int CachedMarginRechecks = 0;
         }
-
         private static readonly ConditionalWeakTable<TMP_Text, State> _states = new ConditionalWeakTable<TMP_Text, State>();
         private static bool _wrapErrorLogged;
         private static int _marginLogCount;
-
         // Runs BEFORE ParseInputText + SetArraySizes (in Rebuild(PreRender), OnPreRenderObject, or GlobalDarkTooltipPostfix)
         public static void PreWrapBeforeRebuild(TMP_Text t)
         {
             try
             {
                 if (t == null) return;
-
                 bool didMeasure = false;
                 string raw = t.text;
                 if (!string.IsNullOrEmpty(raw) && ContainsArabic(raw) && !HasPresentationForms(raw))
@@ -2300,18 +2021,15 @@ namespace CasualtiesFaRtl
                         didMeasure = true;
                     }
                 }
-
                 if (Patches.IsCursorHint(t))
                 {
                     ApplyAlignmentDirect(t, true);
                     return;
                 }
-
                 State st;
                 if (_states.TryGetValue(t, out st))
                 {
                     ApplyAlignmentDirect(t, false);
-
                     if (!st.IsInputField &&
                         !Patches.IsTooltipNameObj(t) &&
                         !Patches.IsTooltipDescObj(t) &&
@@ -2333,9 +2051,7 @@ namespace CasualtiesFaRtl
                             didMeasure = true;
                         }
                     }
-
                     SetFontScaleDirect(t, st, 1.0f);
-
                     if (!st.IsInputField &&
                         !t.enableAutoSizing &&
                         !Patches.IsTooltipNameObj(t) &&
@@ -2362,7 +2078,6 @@ namespace CasualtiesFaRtl
                         }
                     }
                 }
-
                 if (didMeasure)
                 {
                     MarkNeedsReparse(t);
@@ -2370,26 +2085,21 @@ namespace CasualtiesFaRtl
             }
             catch { }
         }
-
         // Runs inside GenerateTextMesh Prefix: NEVER touch m_text or call GetPreferredValues here
         public static void PrepareForGenerate(TMP_Text t)
         {
             try
             {
                 if (t == null) return;
-
                 if (Patches.IsCursorHint(t))
                 {
                     ApplyAlignmentDirect(t, true);
                     return;
                 }
-
                 State st;
                 if (!_states.TryGetValue(t, out st))
                     return;
-
                 ApplyAlignmentDirect(t, false);
-
                 if (!st.IsInputField &&
                     !Patches.IsTooltipNameObj(t) &&
                     !Patches.IsTooltipDescObj(t) &&
@@ -2410,12 +2120,10 @@ namespace CasualtiesFaRtl
                         SetMarginDirect(t, targetMargin);
                     }
                 }
-
                 SetFontScaleDirect(t, st, 1.0f);
             }
             catch { }
         }
-
         private static float GetCachedRightSiblingIconMargin(TMP_Text t, State st)
         {
             RectTransform textRt = t.rectTransform;
@@ -2425,13 +2133,11 @@ namespace CasualtiesFaRtl
             int pCount = parent != null ? parent.childCount : 0;
             int gpCount = (parent != null && parent.parent != null) ? parent.parent.childCount : 0;
             int curFrame = Time.frameCount;
-
             bool layoutChanged = st.CachedRightMargin < 0f
                 || st.CachedMarginVersion != MarginCacheVersion
                 || Math.Abs(curW - st.CachedMarginForWidth) > 1f
                 || pCount != st.CachedParentChildCount
                 || gpCount != st.CachedGrandParentChildCount;
-
             if (!layoutChanged)
             {
                 if (st.CachedRightMargin <= st.OrigMargin.z + 0.5f &&
@@ -2451,7 +2157,6 @@ namespace CasualtiesFaRtl
                 st.CachedMarginRechecks = 0;
                 st.CachedMarginFrame = curFrame;
             }
-
             float needed = ComputeRightSiblingIconMargin(t, st.OrigMargin);
             st.CachedMarginForWidth = curW;
             st.CachedParentChildCount = pCount;
@@ -2466,7 +2171,6 @@ namespace CasualtiesFaRtl
             }
             return needed;
         }
-
         private static float ComputeRightSiblingIconMargin(TMP_Text t, Vector4 origMargin)
         {
             try
@@ -2475,17 +2179,13 @@ namespace CasualtiesFaRtl
                 if (textRt == null) return origMargin.z;
                 Rect textRect = textRt.rect;
                 if (textRect.width < 80f || textRect.height < 8f || textRect.height > 96f) return origMargin.z;
-
                 float bestRight = origMargin.z;
-
                 if (t.transform.childCount > 0)
                     CheckSiblingIcons(t.transform, null, null, textRt, textRect, _sibCorners, ref bestRight);
-
                 Transform parent = t.transform.parent;
                 if (parent != null)
                 {
                     CheckSiblingIcons(parent, t.transform, null, textRt, textRect, _sibCorners, ref bestRight);
-
                     Transform grandParent = parent.parent;
                     if (grandParent != null)
                     {
@@ -2497,7 +2197,6 @@ namespace CasualtiesFaRtl
                         }
                     }
                 }
-
                 float maxAllow = Mathf.Min(96f, textRect.width * 0.45f);
                 if (bestRight > maxAllow) bestRight = maxAllow;
                 return Mathf.Max(origMargin.z, bestRight);
@@ -2507,7 +2206,6 @@ namespace CasualtiesFaRtl
                 return origMargin.z;
             }
         }
-
         private static bool IsCompactSymbolString(string s)
         {
             if (string.IsNullOrEmpty(s)) return false;
@@ -2529,7 +2227,6 @@ namespace CasualtiesFaRtl
             }
             return true;
         }
-
         private static void CheckSiblingIcons(
             Transform container, Transform skipA, Transform skipB,
             RectTransform textRt, Rect textRect, Vector3[] corners, ref float bestRight)
@@ -2540,20 +2237,16 @@ namespace CasualtiesFaRtl
                 Transform sib = container.GetChild(i);
                 if (sib == null || sib == skipA || sib == skipB || !sib.gameObject.activeInHierarchy) continue;
                 if (sib.GetComponent<Scrollbar>() != null || sib.GetComponent<Mask>() != null || sib.GetComponent<RectMask2D>() != null) continue;
-
                 TMP_Text sibTmp = sib.GetComponent<TMP_Text>();
                 Text sibLeg = sib.GetComponent<Text>();
                 bool hasBtn = sib.GetComponent<Button>() != null || sib.GetComponent<Toggle>() != null;
                 bool isSymTmp = sibTmp != null && IsCompactSymbolString(sibTmp.text);
                 bool isSymLeg = sibLeg != null && IsCompactSymbolString(sibLeg.text);
-
                 if (sibTmp != null && !isSymTmp && !hasBtn) continue;
                 if (sibLeg != null && !isSymLeg && !hasBtn) continue;
                 if (!HasVisibleIconGraphic(sib, isSymTmp || isSymLeg)) continue;
-
                 RectTransform sibRt = sib as RectTransform;
                 if (sibRt == null) continue;
-
                 sibRt.GetWorldCorners(corners);
                 float minX = float.MaxValue, maxX = float.MinValue;
                 float minY = float.MaxValue, maxY = float.MinValue;
@@ -2565,30 +2258,24 @@ namespace CasualtiesFaRtl
                     if (local.y < minY) minY = local.y;
                     if (local.y > maxY) maxY = local.y;
                 }
-
                 if (maxY <= textRect.yMin + 2f || minY >= textRect.yMax - 2f) continue;
-
                 float iconW = maxX - minX;
                 float iconH = maxY - minY;
                 if (iconW < 8f || iconW > 96f || iconH < 8f || iconH > 96f) continue;
                 if (iconW > textRect.width * 0.45f) continue;
-
                 if (minX <= textRect.xMin + textRect.width * 0.45f) continue;
                 if (minX >= textRect.xMax - 2f) continue;
                 if (maxX < textRect.xMax - 64f) continue;
-
                 float needed = (textRect.xMax - minX) + 4f;
                 if (needed > bestRight) bestRight = needed;
             }
         }
-
         private static bool HasVisibleIconGraphic(Transform tr, bool allowSymbolText)
         {
             Button btn = tr.GetComponent<Button>();
             if (btn != null && btn.enabled) return true;
             Toggle tog = tr.GetComponent<Toggle>();
             if (tog != null && tog.enabled) return true;
-
             try
             {
                 tr.GetComponentsInChildren<Graphic>(false, _tmpGraphics);
@@ -2607,7 +2294,6 @@ namespace CasualtiesFaRtl
             }
             return false;
         }
-
         public static void NoteTypewriter(TMP_Text t, ref int value)
         {
             try
@@ -2624,7 +2310,6 @@ namespace CasualtiesFaRtl
             }
             catch { }
         }
-
         public static void FixWrappedLineOrder(TMP_Text t)
         {
             try
@@ -2632,20 +2317,17 @@ namespace CasualtiesFaRtl
                 State st;
                 if (!_states.TryGetValue(t, out st)) return;
                 if (!st.NeedsFix) return;
-
                 TMP_TextInfo ti = t.textInfo;
                 if (ti == null) return;
                 TMP_CharacterInfo[] ci = ti.characterInfo;
                 TMP_MeshInfo[] meshes = ti.meshInfo;
                 if (ci == null || meshes == null) return;
-
                 bool dirtyVerts = false;
                 int n = ti.lineCount;
                 TMP_LineInfo[] li = ti.lineInfo;
                 int charCount = Math.Min(ci.Length, ti.characterCount);
                 if (n > 0 && li != null && n <= li.Length && li[n - 1].lastCharacterIndex >= 0)
                     charCount = Math.Min(ci.Length, li[n - 1].lastCharacterIndex + 1);
-
                 if (n > 1)
                 {
                     string v = t.text;
@@ -2660,7 +2342,6 @@ namespace CasualtiesFaRtl
                         return;
                     }
                     st.VisualMismatchCount = 0;
-
                     int[] starts = st.ParaStarts;
                     if (li != null && starts != null && starts.Length > 0)
                     {
@@ -2678,7 +2359,6 @@ namespace CasualtiesFaRtl
                             while (s0 < v.Length && v[s0] == '\n') s0++;
                             spanStart[i] = s0;
                         }
-
                         List<int>[] paraLines = new List<int>[starts.Length];
                         for (int i = 0; i < n; i++)
                         {
@@ -2689,7 +2369,6 @@ namespace CasualtiesFaRtl
                             if (paraLines[p] == null) paraLines[p] = new List<int>();
                             paraLines[p].Add(i);
                         }
-
                         float[] dy = new float[n];
                         bool any = false;
                         for (int p = 0; p < paraLines.Length; p++)
@@ -2698,14 +2377,12 @@ namespace CasualtiesFaRtl
                             if (g == null || g.Count <= 1) continue;
                             int m = g.Count;
                             if (li[g[0]].baseline <= li[g[m - 1]].baseline) continue;
-
                             for (int j = 0; j < m; j++)
                             {
                                 dy[g[j]] = li[g[m - 1 - j]].baseline - li[g[j]].baseline;
                                 if (Math.Abs(dy[g[j]]) > 0.0001f) any = true;
                             }
                         }
-
                         if (any)
                         {
                             for (int k = 0; k < charCount; k++)
@@ -2730,7 +2407,6 @@ namespace CasualtiesFaRtl
                                 ci[k].vertex_BR.position.y += dy[ln];
                                 dirtyVerts = true;
                             }
-
                             for (int p = 0; p < paraLines.Length; p++)
                             {
                                 List<int> g = paraLines[p];
@@ -2749,7 +2425,6 @@ namespace CasualtiesFaRtl
                         }
                     }
                 }
-
                 if (st.TypewriterK >= 0 && n > 0 && li != null)
                 {
                     int[] lineOrder = new int[n];
@@ -2758,7 +2433,6 @@ namespace CasualtiesFaRtl
                     {
                         return li[b].baseline.CompareTo(li[a].baseline);
                     });
-
                     int totalChars = ti.characterCount;
                     int revealed = 0;
                     for (int idx = 0; idx < n; idx++)
@@ -2768,7 +2442,6 @@ namespace CasualtiesFaRtl
                         int last = li[ln].lastCharacterIndex;
                         if (first < 0 || last < first) continue;
                         if (last >= ci.Length) last = ci.Length - 1;
-
                         for (int k = last; k >= first; k--)
                         {
                             if (revealed < st.TypewriterK)
@@ -2793,10 +2466,8 @@ namespace CasualtiesFaRtl
                             }
                         }
                     }
-
                     if (st.TypewriterK >= totalChars) st.TypewriterK = -1;
                 }
-
                 float bgMinX, bgMaxX;
                 if (charCount > 0 && (((int)t.alignment) & 0xFF) == 4 &&
                     Patches.TryGetDescBgLocalBounds(t, out bgMinX, out bgMaxX))
@@ -2818,7 +2489,6 @@ namespace CasualtiesFaRtl
                             if (vx > maxTextX) maxTextX = vx;
                         }
                     }
-
                     if (maxTextX > minTextX)
                     {
                         float bgWidth = bgMaxX - bgMinX;
@@ -2827,7 +2497,6 @@ namespace CasualtiesFaRtl
                         float dx = (bgMaxX - actualPad) - maxTextX;
                         if (minTextX + dx < bgMinX)
                             dx = bgMinX - minTextX;
-
                         if (Math.Abs(dx) > 0.25f)
                         {
                             for (int k = 0; k < charCount; k++)
@@ -2854,12 +2523,10 @@ namespace CasualtiesFaRtl
                         Patches.RecordDescShiftApplied(bgMinX, bgMaxX);
                     }
                 }
-
                 if (dirtyVerts)
                 {
                     t.UpdateVertexData(TMP_VertexDataUpdateFlags.Vertices);
                 }
-
                 if (t.enableAutoSizing && n > 1 && !st.AutoSizePreWrapped &&
                     !st.IsInputField && !Patches.IsCursorHint(t) && !Patches.IsTooltipNameObj(t) &&
                     !string.IsNullOrEmpty(st.Logical) && !HasPresentationForms(st.Logical))
@@ -2897,7 +2564,6 @@ namespace CasualtiesFaRtl
                 }
             }
         }
-
         private static bool HasPresentationForms(string s)
         {
             if (string.IsNullOrEmpty(s)) return false;
@@ -2909,17 +2575,13 @@ namespace CasualtiesFaRtl
             }
             return false;
         }
-
         private static bool IsFormattingRemoval(char c)
         {
             return (c >= '\u200B' && c <= '\u200F') || (c >= '\u202A' && c <= '\u202E')
                 || (c >= '\u064B' && c <= '\u065F') || c == '\u0670';
         }
-
         // ---------- line-level: rich-text aware tree reordering + sprite spacing ----------
-
         private static readonly Regex TagRegex = new Regex("</?(?:[A-Za-z]|#[0-9A-Fa-f]{3,8})[^<>\n]*>", RegexOptions.Compiled);
-
         private abstract class Node { }
         private sealed class TextNode : Node { public string Text; }
         private sealed class TagNode : Node
@@ -2930,7 +2592,6 @@ namespace CasualtiesFaRtl
             public List<Node> Children = new List<Node>();
         }
         private sealed class RawNode : Node { public string Raw; }
-
         private static bool HasPrecedingContent(List<Node> roots, List<TagNode> stack, TagNode target)
         {
             for (int i = stack.Count - 1; i >= 0; i--)
@@ -2944,14 +2605,11 @@ namespace CasualtiesFaRtl
             }
             return roots.Count > 0;
         }
-
         private static string ProcessLine(string line)
         {
             if (!ContainsArabic(line)) return line;
-
             MatchCollection matches = TagRegex.Matches(line);
             if (matches.Count == 0) return ReorderRun(line);
-
             List<Node> roots = new List<Node>();
             List<TagNode> stack = new List<TagNode>();
             int pos = 0;
@@ -2961,15 +2619,12 @@ namespace CasualtiesFaRtl
                 pos = m.Index + m.Length;
                 string tag = m.Value;
                 string name = TagName(tag);
-
                 if (name == "alpha")
                 {
                     if (tag.Length > 1 && tag[1] == '/') continue;
-
                     TagNode prevAlpha = null;
                     for (int i = stack.Count - 1; i >= 0; i--)
                         if (stack[i].Name == "alpha") { prevAlpha = stack[i]; break; }
-
                     if (prevAlpha != null)
                     {
                         while (stack.Count > 0 && stack[stack.Count - 1] != prevAlpha)
@@ -2989,7 +2644,6 @@ namespace CasualtiesFaRtl
                         prevAlpha.Close = needRestore ? "<alpha=#FF>" : "";
                         AttachNode(roots, stack, prevAlpha);
                     }
-
                     stack.Add(new TagNode { Open = tag, Name = "alpha" });
                 }
                 else if (tag.Length > 1 && tag[1] == '/')
@@ -3034,7 +2688,6 @@ namespace CasualtiesFaRtl
                 }
             }
             if (pos < line.Length) AddText(roots, stack, line.Substring(pos));
-
             for (int i = 0; i < stack.Count; i++)
             {
                 TagNode leftover = stack[i];
@@ -3050,16 +2703,13 @@ namespace CasualtiesFaRtl
             }
             if (stack.Count > 0)
                 roots.Add(stack[0]);
-
             return Render(roots);
         }
-
         private static string PadSpriteTags(string visualLine)
         {
             if (string.IsNullOrEmpty(visualLine) ||
                 visualLine.IndexOf("<sprite", StringComparison.OrdinalIgnoreCase) < 0)
                 return visualLine;
-
             StringBuilder sb = new StringBuilder(visualLine.Length + 8);
             int i = 0;
             while (i < visualLine.Length)
@@ -3075,9 +2725,7 @@ namespace CasualtiesFaRtl
                             char prevChar = FindPrevVisibleChar(sb);
                             if (prevChar != '\0' && !char.IsWhiteSpace(prevChar))
                                 sb.Append(' ');
-
                             sb.Append(tag);
-
                             char nextChar = FindNextVisibleChar(visualLine, close + 1);
                             if (nextChar != '\0' && !char.IsWhiteSpace(nextChar))
                                 sb.Append(' ');
@@ -3095,7 +2743,6 @@ namespace CasualtiesFaRtl
             }
             return sb.ToString();
         }
-
         private static char FindPrevVisibleChar(StringBuilder sb)
         {
             int idx = sb.Length - 1;
@@ -3118,7 +2765,6 @@ namespace CasualtiesFaRtl
             }
             return '\0';
         }
-
         private static char FindNextVisibleChar(string s, int startIdx)
         {
             int idx = startIdx;
@@ -3137,18 +2783,15 @@ namespace CasualtiesFaRtl
             }
             return '\0';
         }
-
         private static void AddText(List<Node> roots, List<TagNode> stack, string text)
         {
             AttachNode(roots, stack, new TextNode { Text = text });
         }
-
         private static void AttachNode(List<Node> roots, List<TagNode> stack, Node n)
         {
             if (stack.Count > 0) stack[stack.Count - 1].Children.Add(n);
             else roots.Add(n);
         }
-
         private static string TagName(string tag)
         {
             int i = 1;
@@ -3158,7 +2801,6 @@ namespace CasualtiesFaRtl
             while (j < tag.Length && (char.IsLetterOrDigit(tag[j]) || tag[j] == '-')) j++;
             return tag.Substring(i, j - i).ToLowerInvariant();
         }
-
         private static bool IsSelfClosing(string name)
         {
             switch (name)
@@ -3175,7 +2817,6 @@ namespace CasualtiesFaRtl
                     return false;
             }
         }
-
         private static string Render(List<Node> nodes)
         {
             StringBuilder sb = new StringBuilder();
@@ -3196,9 +2837,7 @@ namespace CasualtiesFaRtl
             }
             return sb.ToString();
         }
-
         // ---------- run-level bidi reorder ----------
-
         private static bool IsLtrChar(char c)
         {
             if (c >= 'A' && c <= 'Z') return true;
@@ -3207,7 +2846,6 @@ namespace CasualtiesFaRtl
             if (c >= '\u06F0' && c <= '\u06F9') return true;
             return false;
         }
-
         private static bool IsNeutral(char c)
         {
             switch (c)
@@ -3220,40 +2858,33 @@ namespace CasualtiesFaRtl
                     return false;
             }
         }
-
         private static bool IsOpenBracket(char c)
         {
             return c == '(' || c == '[' || c == '{' || c == '\u00AB';
         }
-
         private static bool IsCloseBracket(char c)
         {
             return c == ')' || c == ']' || c == '}' || c == '\u00BB';
         }
-
         private static bool BracketMatch(char open, char close)
         {
             return (open == '(' && close == ')') || (open == '[' && close == ']')
                 || (open == '{' && close == '}') || (open == '\u00AB' && close == '\u00BB');
         }
-
         private static bool HasLtr(string s)
         {
             for (int i = 0; i < s.Length; i++) if (IsLtrChar(s[i])) return true;
             return false;
         }
-
         private static string ReorderRun(string text)
         {
             if (string.IsNullOrEmpty(text)) return text;
             string shaped = ShapeChars(text);
             return ReorderShapedRun(shaped);
         }
-
         private static string ReorderShapedRun(string shaped)
         {
             if (string.IsNullOrEmpty(shaped)) return shaped;
-
             List<object> segs = new List<object>();
             List<int> stack = new List<int>();
             int plainStart = 0;
@@ -3275,7 +2906,6 @@ namespace CasualtiesFaRtl
                 }
             }
             if (plainStart < shaped.Length) segs.Add(shaped.Substring(plainStart));
-
             StringBuilder sb = new StringBuilder();
             for (int k = segs.Count - 1; k >= 0; k--)
             {
@@ -3290,7 +2920,6 @@ namespace CasualtiesFaRtl
             }
             return sb.ToString();
         }
-
         private static string RenderPlain(string s)
         {
             List<string> parts = new List<string>();
@@ -3325,13 +2954,11 @@ namespace CasualtiesFaRtl
                     i = j;
                 }
             }
-
             StringBuilder sb = new StringBuilder();
             for (int k = parts.Count - 1; k >= 0; k--)
                 sb.Append(isLtr[k] ? parts[k] : MirrorReverse(parts[k]));
             return sb.ToString();
         }
-
         private static string MirrorReverse(string s)
         {
             StringBuilder sb = new StringBuilder(s.Length);
@@ -3339,7 +2966,6 @@ namespace CasualtiesFaRtl
                 sb.Append(Mirror(s[i]));
             return sb.ToString();
         }
-
         private static char Mirror(char c)
         {
             switch (c)
@@ -3355,17 +2981,13 @@ namespace CasualtiesFaRtl
                 default: return c;
             }
         }
-
         // ---------- contextual shaping ----------
-
         private struct Forms
         {
             public int Iso, Fin, Ini, Med;
             public bool Dual;
         }
-
         private static readonly Dictionary<char, Forms> Table = BuildTable();
-
         private static Dictionary<char, Forms> BuildTable()
         {
             Dictionary<char, Forms> d = new Dictionary<char, Forms>();
@@ -3415,29 +3037,23 @@ namespace CasualtiesFaRtl
             Add(d, '\u0640', -1, -1, -1, -1, true);                  // tatweel
             return d;
         }
-
         private static void Add(Dictionary<char, Forms> d, char c, int iso, int fin, int ini, int med, bool dual)
         {
             d[c] = new Forms { Iso = iso, Fin = fin, Ini = ini, Med = med, Dual = dual };
         }
-
         private static bool Joinable(char c)
         {
             return Table.ContainsKey(c);
         }
-
         private static string ShapeChars(string text)
         {
             StringBuilder sb = new StringBuilder(text.Length);
             bool prevJoins = false;
-
             for (int i = 0; i < text.Length; i++)
             {
                 char c = text[i];
                 if (IsFormattingRemoval(c)) { prevJoins = false; continue; }
-
                 if (c == '\u0640') { sb.Append(c); prevJoins = true; continue; }
-
                 if (c == '\u0644' && i + 1 < text.Length)
                 {
                     char next = text[i + 1];
@@ -3451,7 +3067,6 @@ namespace CasualtiesFaRtl
                         continue;
                     }
                 }
-
                 Forms f;
                 if (!Table.TryGetValue(c, out f))
                 {
@@ -3459,10 +3074,8 @@ namespace CasualtiesFaRtl
                     prevJoins = false;
                     continue;
                 }
-
                 bool nextJoinsBack = i + 1 < text.Length &&
                     (text[i + 1] == '\u0640' || Joinable(text[i + 1]));
-
                 int code;
                 if (f.Dual)
                 {
@@ -3480,7 +3093,6 @@ namespace CasualtiesFaRtl
             }
             return sb.ToString();
         }
-
         private static int LamAlefLigature(char alef)
         {
             switch (alef)
@@ -3494,4 +3106,3 @@ namespace CasualtiesFaRtl
         }
     }
 }
-```
