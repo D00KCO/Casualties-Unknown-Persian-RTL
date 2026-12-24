@@ -1,4 +1,3 @@
-```csharp
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -11,10 +10,9 @@ using HarmonyLib;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
-
 namespace CasualtiesFaRtl
 {
-    [BepInPlugin("com.sabanet.casualties.fa.rtl", "Casualties Unknown FA RTL", "1.22.1")]
+    [BepInPlugin("com.sabanet.casualties.fa.rtl", "Casualties Unknown FA RTL", "1.22.2")]
     public class FaRtlPlugin : BaseUnityPlugin
     {
         private static Harmony _harmony;
@@ -24,7 +22,7 @@ namespace CasualtiesFaRtl
             _harmony = new Harmony("com.sabanet.casualties.fa.rtl");
             _harmony.PatchAll(typeof(Patches));
             PatchOptionalTmpMethods();
-            Logger.LogInfo("Persian RTL render patch initialized (v1.22.1).");
+            Logger.LogInfo("Persian RTL render patch initialized (v1.22.2).");
         }
         private static void PatchOptionalTmpMethods()
         {
@@ -106,7 +104,10 @@ namespace CasualtiesFaRtl
         private static float _lastTooltipBgMaxX = float.NaN;
         private static float _lastTooltipBgMinY = float.NaN;
         private static float _lastTooltipBgMaxY = float.NaN;
-        // Reusable buffers for trade panel alignment (zero per-call allocations)
+        // Reflection only for private PlayerCamera.recipeItemPreviewObjects
+        private static readonly FieldInfo _pcRecipePreviewsField =
+            typeof(PlayerCamera).GetField("recipeItemPreviewObjects", BindingFlags.Instance | BindingFlags.NonPublic);
+        // Reusable buffers for trade & crafting alignment (zero per-call allocations)
         private static readonly Vector3[] _tradeCornersA = new Vector3[4];
         private static readonly Vector3[] _tradeCornersB = new Vector3[4];
         private static readonly Vector3[] _tradeCornersC = new Vector3[4];
@@ -114,7 +115,15 @@ namespace CasualtiesFaRtl
         private static readonly List<Transform> _pinnedBtns = new List<Transform>(4);
         private static readonly List<Vector3> _pinnedPos = new List<Vector3>(4);
         private static readonly List<Vector3> _pinnedScale = new List<Vector3>(4);
+        private static readonly List<PreviewEntry> _previewEntries = new List<PreviewEntry>(16);
         private static int _tradeFixLogCount = 0;
+        private struct PreviewEntry
+        {
+            public RectTransform IconRt;
+            public RectTransform BoxRt;
+            public float MinX, MaxX, MinY, MaxY, CenterY;
+            public bool Grouped;
+        }
         internal static readonly HashSet<TMP_Text> MouseTooltipNames = new HashSet<TMP_Text>();
         internal static bool IsTooltipNameObj(TMP_Text t)
         {
@@ -152,7 +161,7 @@ namespace CasualtiesFaRtl
         {
             return go != null ? go.GetComponent<RectTransform>() : null;
         }
-        // --- Trade menu overlap fix: keep haggle button aligned above hug/threaten/sleep; move/fit entire rep panel group as a rigid body ---
+        // --- Shared geometry helpers ---
         private static void GetWorldRect(
             RectTransform rt, Vector3[] corners,
             out float minX, out float maxX, out float minY, out float maxY)
@@ -247,25 +256,24 @@ namespace CasualtiesFaRtl
             }
             list.Add(candidate);
         }
-        private static RectTransform FindEnclosingRepImage(
-            RectTransform common, Transform btnTr,
-            RectTransform repBarRt, RectTransform repTextRt, RectTransform valTextRt,
-            float btnCenterX)
+        // --- Crafting panel RTL mirroring: pin button (Info box) & ingredient preview circles (Materials box) ---
+        private static RectTransform FindEnclosingBoxUnder(RectTransform panelRt, RectTransform targetRt)
         {
+            if (panelRt == null || targetRt == null) return null;
             float tMinX, tMaxX, tMinY, tMaxY;
-            GetCombinedWorldRect(repBarRt, repTextRt, valTextRt, out tMinX, out tMaxX, out tMinY, out tMaxY);
-            if (tMaxX <= tMinX) return null;
-            float cMinX, cMaxX, cMinY, cMaxY;
-            GetWorldRect(common, _tradeCornersC, out cMinX, out cMaxX, out cMinY, out cMaxY);
-            float commonW = cMaxX - cMinX;
+            GetWorldRect(targetRt, _tradeCornersC, out tMinX, out tMaxX, out tMinY, out tMaxY);
+            float tW = tMaxX - tMinX;
+            float pMinX, pMaxX, pMinY, pMaxY;
+            GetWorldRect(panelRt, _tradeCornersC, out pMinX, out pMaxX, out pMinY, out pMaxY);
+            float panelW = pMaxX - pMinX;
             RectTransform best = null;
             float bestArea = float.MaxValue;
-            int count = common.childCount;
+            int count = panelRt.childCount;
             for (int i = 0; i < count; i++)
             {
-                Transform ch = common.GetChild(i);
-                if (ch == null || ch == btnTr || !ch.gameObject.activeInHierarchy) continue;
-                if (btnTr != null && OverlapsHierarchy(ch, btnTr)) continue;
+                Transform ch = panelRt.GetChild(i);
+                if (ch == null || ch == targetRt || !ch.gameObject.activeInHierarchy) continue;
+                if (OverlapsHierarchy(ch, targetRt)) continue;
                 Graphic g = ch.GetComponent<Graphic>();
                 if (g == null || g is TMP_Text || g is Text) continue;
                 RectTransform crt = ch as RectTransform;
@@ -274,10 +282,9 @@ namespace CasualtiesFaRtl
                 GetWorldRect(crt, _tradeCornersC, out rMinX, out rMaxX, out rMinY, out rMaxY);
                 float rw = rMaxX - rMinX;
                 float rh = rMaxY - rMinY;
-                if (rw <= 12f || rh <= 12f) continue;
-                if (commonW > 12f && rw >= commonW * 0.98f) continue;
-                if (rMinX > tMinX + 2f || rMaxX < tMaxX - 2f || rMinY > tMinY + 2f || rMaxY < tMaxY - 2f) continue;
-                if ((rMinX + rMaxX) * 0.5f <= btnCenterX) continue;
+                if (rw <= tW * 2.5f || rh <= 12f) continue;
+                if (panelW > 12f && (rw >= panelW * 0.75f || rw < panelW * 0.25f)) continue;
+                if (rMinX > tMinX + 4f || rMaxX < tMaxX - 4f || rMinY > tMinY + 4f || rMaxY < tMaxY - 4f) continue;
                 float area = rw * rh;
                 if (area < bestArea)
                 {
@@ -287,31 +294,221 @@ namespace CasualtiesFaRtl
             }
             return best;
         }
-        private static RectTransform PickNameBox(
-            RectTransform nameTextRt, RectTransform common, RectTransform repBoxRt, RectTransform btnRt)
+        private static RectTransform ResolveCraftingSubBox(RectTransform panelRt, RectTransform itemRt)
         {
-            if (nameTextRt == null || !nameTextRt.gameObject.activeInHierarchy) return null;
-            if (nameTextRt == repBoxRt || nameTextRt.IsChildOf(repBoxRt)) return null;
-            float rMinX, rMaxX, rMinY, rMaxY;
-            GetWorldRect(repBoxRt, _tradeCornersC, out rMinX, out rMaxX, out rMinY, out rMaxY);
-            float repW = rMaxX - rMinX;
-            RectTransform chosen = nameTextRt;
-            Transform cur = nameTextRt.parent;
-            while (cur != null && cur != common)
+            if (itemRt == null) return null;
+            float iMinX, iMaxX, iMinY, iMaxY;
+            GetWorldRect(itemRt, _tradeCornersC, out iMinX, out iMaxX, out iMinY, out iMaxY);
+            float itemW = iMaxX - iMinX;
+            float panelW = 0f;
+            if (panelRt != null)
+            {
+                float pMinX, pMaxX, pMinY, pMaxY;
+                GetWorldRect(panelRt, _tradeCornersC, out pMinX, out pMaxX, out pMinY, out pMaxY);
+                panelW = pMaxX - pMinX;
+            }
+            Transform cur = itemRt.parent;
+            while (cur != null && cur != panelRt)
             {
                 RectTransform crt = cur as RectTransform;
-                if (crt == null) break;
-                if (repBoxRt.IsChildOf(cur) || (btnRt != null && btnRt.IsChildOf(cur))) break;
-                float cnMinX, cnMaxX, cnMinY, cnMaxY;
-                GetWorldRect(crt, _tradeCornersC, out cnMinX, out cnMaxX, out cnMinY, out cnMaxY);
-                float cw = cnMaxX - cnMinX;
-                float ch = cnMaxY - cnMinY;
-                if (repW > 12f && cw > repW * 1.15f) break;
-                if (ch > (rMaxY - rMinY) * 1.5f) break;
-                chosen = crt;
+                if (crt != null)
+                {
+                    float bMinX, bMaxX, bMinY, bMaxY;
+                    GetWorldRect(crt, _tradeCornersC, out bMinX, out bMaxX, out bMinY, out bMaxY);
+                    float bw = bMaxX - bMinX;
+                    if (bw > itemW * 2.5f && (panelW <= 12f || bw >= panelW * 0.28f))
+                        return crt;
+                }
                 cur = cur.parent;
             }
-            return chosen;
+            return FindEnclosingBoxUnder(panelRt, itemRt);
+        }
+        private static bool HasTextChild(Transform tr)
+        {
+            if (tr == null) return false;
+            return tr.GetComponentInChildren<TMP_Text>(false) != null
+                || tr.GetComponentInChildren<Text>(false) != null;
+        }
+        private static TextAnchor FlipRightAnchorToLeft(TextAnchor a)
+        {
+            if (a == TextAnchor.UpperRight) return TextAnchor.UpperLeft;
+            if (a == TextAnchor.MiddleRight) return TextAnchor.MiddleLeft;
+            if (a == TextAnchor.LowerRight) return TextAnchor.LowerLeft;
+            return a;
+        }
+        private static void MirrorPinButtonInInfoBox(PlayerCamera playerCam, RectTransform panelRt)
+        {
+            RectTransform pinImgRt = ToRect(playerCam.pinRecipeImage);
+            if (pinImgRt == null || !pinImgRt.gameObject.activeInHierarchy) return;
+            RectTransform pinMoveRt = pinImgRt;
+            if (pinImgRt.GetComponent<Button>() == null && pinImgRt.parent != null)
+            {
+                Button parentBtn = pinImgRt.parent.GetComponent<Button>();
+                if (parentBtn != null && parentBtn.gameObject != playerCam.craftingPanel)
+                {
+                    RectTransform pRt = parentBtn.GetComponent<RectTransform>();
+                    if (pRt != null) pinMoveRt = pRt;
+                }
+            }
+            RectTransform boxRt = ResolveCraftingSubBox(panelRt, pinMoveRt);
+            if (boxRt == null) return;
+            float boxMinX, boxMaxX, boxMinY, boxMaxY;
+            GetWorldRect(boxRt, _tradeCornersB, out boxMinX, out boxMaxX, out boxMinY, out boxMaxY);
+            if (boxMaxX - boxMinX <= 12f) return;
+            float pinMinX, pinMaxX, pinMinY, pinMaxY;
+            GetWorldRect(pinMoveRt, _tradeCornersA, out pinMinX, out pinMaxX, out pinMinY, out pinMaxY);
+            float boxCenterX = (boxMinX + boxMaxX) * 0.5f;
+            float pinCenterX = (pinMinX + pinMaxX) * 0.5f;
+            if (pinCenterX <= boxCenterX) return;
+            float newCenterX = boxMinX + (boxMaxX - pinCenterX);
+            Vector3 pos = pinMoveRt.position;
+            pos.x += (newCenterX - pinCenterX);
+            pinMoveRt.position = pos;
+        }
+        private static void MirrorPreviewIconsInMaterialsBox(PlayerCamera playerCam, RectTransform panelRt)
+        {
+            if (_pcRecipePreviewsField == null) return;
+            List<GameObject> previews = _pcRecipePreviewsField.GetValue(playerCam) as List<GameObject>;
+            if (previews == null || previews.Count == 0) return;
+            _previewEntries.Clear();
+            for (int i = 0; i < previews.Count; i++)
+            {
+                GameObject go = previews[i];
+                if (go == null || !go.activeInHierarchy) continue;
+                RectTransform iconRt = ToRect(go);
+                if (iconRt == null) continue;
+                RectTransform boxRt = ResolveCraftingSubBox(panelRt, iconRt);
+                if (boxRt == null) continue;
+                float iMinX, iMaxX, iMinY, iMaxY;
+                GetWorldRect(iconRt, _tradeCornersA, out iMinX, out iMaxX, out iMinY, out iMaxY);
+                if (iMaxX - iMinX <= 1f || iMaxY - iMinY <= 1f) continue;
+                PreviewEntry e = new PreviewEntry();
+                e.IconRt = iconRt;
+                e.BoxRt = boxRt;
+                e.MinX = iMinX;
+                e.MaxX = iMaxX;
+                e.MinY = iMinY;
+                e.MaxY = iMaxY;
+                e.CenterY = (iMinY + iMaxY) * 0.5f;
+                e.Grouped = false;
+                _previewEntries.Add(e);
+            }
+            int total = _previewEntries.Count;
+            if (total == 0)
+            {
+                _previewEntries.Clear();
+                return;
+            }
+            List<int> row = new List<int>(8);
+            for (int i = 0; i < total; i++)
+            {
+                PreviewEntry seed = _previewEntries[i];
+                if (seed.Grouped) continue;
+                seed.Grouped = true;
+                _previewEntries[i] = seed;
+                row.Clear();
+                row.Add(i);
+                float rowMinX = seed.MinX;
+                float rowMaxX = seed.MaxX;
+                float rowY = seed.CenterY;
+                float rowTolY = Math.Max(8f, (seed.MaxY - seed.MinY) * 0.6f);
+                for (int j = i + 1; j < total; j++)
+                {
+                    PreviewEntry cand = _previewEntries[j];
+                    if (cand.Grouped || cand.BoxRt != seed.BoxRt) continue;
+                    if (Math.Abs(cand.CenterY - rowY) > rowTolY) continue;
+                    cand.Grouped = true;
+                    _previewEntries[j] = cand;
+                    row.Add(j);
+                    if (cand.MinX < rowMinX) rowMinX = cand.MinX;
+                    if (cand.MaxX > rowMaxX) rowMaxX = cand.MaxX;
+                }
+                float boxMinX, boxMaxX, boxMinY, boxMaxY;
+                GetWorldRect(seed.BoxRt, _tradeCornersB, out boxMinX, out boxMaxX, out boxMinY, out boxMaxY);
+                float boxW = boxMaxX - boxMinX;
+                if (boxW <= 12f) continue;
+                float boxCenterX = (boxMinX + boxMaxX) * 0.5f;
+                float rowCenterX = (rowMinX + rowMaxX) * 0.5f;
+                if (rowCenterX <= boxCenterX) continue;
+                Transform sharedParent = seed.IconRt.parent;
+                bool sameParent = sharedParent != null;
+                for (int r = 1; r < row.Count && sameParent; r++)
+                {
+                    if (_previewEntries[row[r]].IconRt.parent != sharedParent)
+                        sameParent = false;
+                }
+                HorizontalLayoutGroup hlg = sameParent ? sharedParent.GetComponent<HorizontalLayoutGroup>() : null;
+                if (hlg != null)
+                {
+                    RectTransform parentRt = sharedParent as RectTransform;
+                    if (parentRt != null)
+                    {
+                        float pMinX, pMaxX, pMinY, pMaxY;
+                        GetWorldRect(parentRt, _tradeCornersC, out pMinX, out pMaxX, out pMinY, out pMaxY);
+                        if (pMaxX - pMinX >= boxW * 0.7f)
+                        {
+                            TextAnchor flipped = FlipRightAnchorToLeft(hlg.childAlignment);
+                            if (flipped != hlg.childAlignment)
+                                hlg.childAlignment = flipped;
+                            continue;
+                        }
+                        if (!HasTextChild(sharedParent))
+                        {
+                            float pCenterX = (pMinX + pMaxX) * 0.5f;
+                            if (pCenterX > boxCenterX)
+                            {
+                                float newPCx = boxMinX + (boxMaxX - pCenterX);
+                                Vector3 pp = parentRt.position;
+                                pp.x += (newPCx - pCenterX);
+                                parentRt.position = pp;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                for (int r = 0; r < row.Count; r++)
+                {
+                    PreviewEntry item = _previewEntries[row[r]];
+                    float icx = (item.MinX + item.MaxX) * 0.5f;
+                    float newIcx = boxMinX + (boxMaxX - icx);
+                    Vector3 ip = item.IconRt.position;
+                    ip.x += (newIcx - icx);
+                    item.IconRt.position = ip;
+                }
+            }
+            _previewEntries.Clear();
+        }
+        private static void MirrorCraftingRightPanel(PlayerCamera playerCam)
+        {
+            try
+            {
+                if (playerCam == null) return;
+                GameObject panelGo = playerCam.craftingPanel;
+                if (panelGo == null || !panelGo.activeInHierarchy) return;
+                RectTransform panelRt = ToRect(panelGo);
+                if (panelRt == null) return;
+                MirrorPinButtonInInfoBox(playerCam, panelRt);
+                MirrorPreviewIconsInMaterialsBox(playerCam, panelRt);
+            }
+            catch { }
+        }
+        [HarmonyPatch(typeof(PlayerCamera), "RefreshCurrentlySelectedRecipe")]
+        [HarmonyPostfix]
+        public static void PlayerCameraRefreshSelectedRecipePostfix(PlayerCamera __instance)
+        {
+            MirrorCraftingRightPanel(__instance);
+        }
+        [HarmonyPatch(typeof(PlayerCamera), "OpenCraftScreen")]
+        [HarmonyPostfix]
+        public static void PlayerCameraOpenCraftScreenPostfix(PlayerCamera __instance)
+        {
+            MirrorCraftingRightPanel(__instance);
+        }
+        [HarmonyPatch(typeof(PlayerCamera), "PinRecipe")]
+        [HarmonyPostfix]
+        public static void PlayerCameraPinRecipePostfix(PlayerCamera __instance)
+        {
+            MirrorCraftingRightPanel(__instance);
         }
         private static void PinChildIfInside(Transform repBoxRt, Transform child)
         {
@@ -324,6 +521,7 @@ namespace CasualtiesFaRtl
             _pinnedPos.Add(child.position);
             _pinnedScale.Add(child.localScale);
         }
+        // --- Trade menu overlap fix: keep haggle button aligned above hug/threaten/sleep; move/fit entire rep panel group as a rigid body ---
         private static void FixTradePanelOverlap(PlayerCamera playerCam)
         {
             try
@@ -572,6 +770,72 @@ namespace CasualtiesFaRtl
                 _pinnedScale.Clear();
             }
             catch { }
+        }
+        private static RectTransform FindEnclosingRepImage(
+            RectTransform common, Transform btnTr,
+            RectTransform repBarRt, RectTransform repTextRt, RectTransform valTextRt,
+            float btnCenterX)
+        {
+            float tMinX, tMaxX, tMinY, tMaxY;
+            GetCombinedWorldRect(repBarRt, repTextRt, valTextRt, out tMinX, out tMaxX, out tMinY, out tMaxY);
+            if (tMaxX <= tMinX) return null;
+            float cMinX, cMaxX, cMinY, cMaxY;
+            GetWorldRect(common, _tradeCornersC, out cMinX, out cMaxX, out cMinY, out cMaxY);
+            float commonW = cMaxX - cMinX;
+            RectTransform best = null;
+            float bestArea = float.MaxValue;
+            int count = common.childCount;
+            for (int i = 0; i < count; i++)
+            {
+                Transform ch = common.GetChild(i);
+                if (ch == null || ch == btnTr || !ch.gameObject.activeInHierarchy) continue;
+                if (btnTr != null && OverlapsHierarchy(ch, btnTr)) continue;
+                Graphic g = ch.GetComponent<Graphic>();
+                if (g == null || g is TMP_Text || g is Text) continue;
+                RectTransform crt = ch as RectTransform;
+                if (crt == null) continue;
+                float rMinX, rMaxX, rMinY, rMaxY;
+                GetWorldRect(crt, _tradeCornersC, out rMinX, out rMaxX, out rMinY, out rMaxY);
+                float rw = rMaxX - rMinX;
+                float rh = rMaxY - rMinY;
+                if (rw <= 12f || rh <= 12f) continue;
+                if (commonW > 12f && rw >= commonW * 0.98f) continue;
+                if (rMinX > tMinX + 2f || rMaxX < tMaxX - 2f || rMinY > tMinY + 2f || rMaxY < tMaxY - 2f) continue;
+                if ((rMinX + rMaxX) * 0.5f <= btnCenterX) continue;
+                float area = rw * rh;
+                if (area < bestArea)
+                {
+                    bestArea = area;
+                    best = crt;
+                }
+            }
+            return best;
+        }
+        private static RectTransform PickNameBox(
+            RectTransform nameTextRt, RectTransform common, RectTransform repBoxRt, RectTransform btnRt)
+        {
+            if (nameTextRt == null || !nameTextRt.gameObject.activeInHierarchy) return null;
+            if (nameTextRt == repBoxRt || nameTextRt.IsChildOf(repBoxRt)) return null;
+            float rMinX, rMaxX, rMinY, rMaxY;
+            GetWorldRect(repBoxRt, _tradeCornersC, out rMinX, out rMaxX, out rMinY, out rMaxY);
+            float repW = rMaxX - rMinX;
+            RectTransform chosen = nameTextRt;
+            Transform cur = nameTextRt.parent;
+            while (cur != null && cur != common)
+            {
+                RectTransform crt = cur as RectTransform;
+                if (crt == null) break;
+                if (repBoxRt.IsChildOf(cur) || (btnRt != null && btnRt.IsChildOf(cur))) break;
+                float cnMinX, cnMaxX, cnMinY, cnMaxY;
+                GetWorldRect(crt, _tradeCornersC, out cnMinX, out cnMaxX, out cnMinY, out cnMaxY);
+                float cw = cnMaxX - cnMinX;
+                float ch = cnMaxY - cnMinY;
+                if (repW > 12f && cw > repW * 1.15f) break;
+                if (ch > (rMaxY - rMinY) * 1.5f) break;
+                chosen = crt;
+                cur = cur.parent;
+            }
+            return chosen;
         }
         [HarmonyPatch(typeof(PlayerCamera), "UpdateTradeTexts")]
         [HarmonyPostfix]
